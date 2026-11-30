@@ -1,0 +1,63 @@
+# RClean TV: builds the APK on every push to main (or by hand, Actions > APK > Run workflow) with the settings in
+# rclean.properties, and puts it in the "rclean-latest" release, where friends can download RCleanTV.apk.
+#
+# Signing: with the secrets RCLEAN_KEYSTORE_B64 (the keystore file in base64) and RCLEAN_KEYSTORE_PASS, every build is
+# signed with the same key, so a new APK installs over the old one. Without them, each build gets a throwaway key and
+# the old app has to be uninstalled before the new one goes in.
+name: APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: apk
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    name: RClean TV APK
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Android SDK (build-tools 34, android-34)
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$RUNNER_TEMP/sdk" \
+            "build-tools;34.0.0" "platforms;android-34" > /dev/null
+          echo "ANDROID_HOME=$RUNNER_TEMP/sdk" >> "$GITHUB_ENV"
+      - name: Settings
+        run: cp rclean.properties config.properties
+      - name: Signing key
+        env:
+          KS_B64: ${{ secrets.RCLEAN_KEYSTORE_B64 }}
+          KS_PASS: ${{ secrets.RCLEAN_KEYSTORE_PASS }}
+        run: |
+          if [ -n "$KS_B64" ] && [ -n "$KS_PASS" ]; then
+            printf '%s' "$KS_B64" | base64 -d > "$RUNNER_TEMP/rclean.keystore"
+            echo "FREEMYTV_KEYSTORE=$RUNNER_TEMP/rclean.keystore" >> "$GITHUB_ENV"
+            echo "FREEMYTV_KEYSTORE_PASS=$KS_PASS" >> "$GITHUB_ENV"
+            echo "Signing with the RClean key."
+          else
+            echo "::warning::No RCLEAN_KEYSTORE_B64 secret: this APK has a throwaway key (uninstall the old one first)."
+          fi
+      - name: Build
+        run: ./build.sh && mv FreeMyTV.apk RCleanTV.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RCleanTV
+          path: RCleanTV.apk
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete rclean-latest --yes --cleanup-tag 2>/dev/null || true
+          gh release create rclean-latest RCleanTV.apk --title "RClean TV (mais recente)" --target "$GITHUB_SHA" \
+            --notes "APK gerado automaticamente a partir de ${GITHUB_SHA::7}. Instale na TV com: adb install -r RCleanTV.apk"

@@ -103,7 +103,7 @@
 
     <application
         android:name=".App"
-        android:label="Free My TV"
+        android:label="RClean TV"
         android:icon="@drawable/icon"
         android:banner="@drawable/banner"
         android:allowBackup="false"
@@ -114,9 +114,9 @@
             android:name=".SettingsActivity"
             android:process=":home"
             android:exported="true"
-            android:label="Free My TV"
+            android:label="RClean TV"
             android:launchMode="singleTask"
-            android:taskAffinity="io.freemytv.settings"
+            android:taskAffinity="io.rclean.tv.settings"
             android:excludeFromRecents="true"
             android:screenOrientation="landscape"
             android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenSize|screenLayout|smallestScreenSize|uiMode|density|fontScale|locale|layoutDirection"
@@ -133,7 +133,7 @@
             android:process=":home"
             android:exported="false"
             android:launchMode="singleTask"
-            android:taskAffinity="io.freemytv.quick"
+            android:taskAffinity="io.rclean.tv.quick"
             android:excludeFromRecents="true"
             android:noHistory="true"
             android:screenOrientation="landscape"
@@ -145,7 +145,7 @@
             android:name=".HomeActivity"
             android:process=":home"
             android:exported="true"
-            android:label="Free My TV"
+            android:label="RClean TV"
             android:launchMode="singleTask"
             android:taskAffinity=""
             android:stateNotNeeded="true"
@@ -173,9 +173,9 @@
             android:name=".FireHomeActivity"
             android:process=":home"
             android:exported="false"
-            android:label="Free My TV"
+            android:label="RClean TV"
             android:launchMode="singleTask"
-            android:taskAffinity="io.freemytv.settings"
+            android:taskAffinity="io.rclean.tv.settings"
             android:excludeFromRecents="true"
             android:screenOrientation="landscape"
             android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenSize|screenLayout|smallestScreenSize|uiMode|density|fontScale|locale|layoutDirection"
@@ -188,7 +188,7 @@
             android:process=":home"
             android:exported="false"
             android:launchMode="singleTask"
-            android:taskAffinity="io.freemytv.panel"
+            android:taskAffinity="io.rclean.tv.panel"
             android:excludeFromRecents="true"
             android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenSize|screenLayout|smallestScreenSize|uiMode|density|fontScale|locale|layoutDirection"
             android:theme="@style/FreeMyTV.Panel" />
@@ -198,7 +198,7 @@
             android:process=":home"
             android:enabled="@bool/dream_in_home"
             android:exported="true"
-            android:label="Free My TV"
+            android:label="RClean TV"
             android:permission="android.permission.BIND_DREAM_SERVICE">
             <intent-filter>
                 <action android:name="android.service.dreams.DreamService" />
@@ -211,7 +211,7 @@
             android:name=".ScreensaverAlone"
             android:enabled="@bool/dream_alone"
             android:exported="true"
-            android:label="Free My TV"
+            android:label="RClean TV"
             android:permission="android.permission.BIND_DREAM_SERVICE">
             <intent-filter>
                 <action android:name="android.service.dreams.DreamService" />
@@ -231,7 +231,7 @@
             android:name=".RemoteKeyService"
             android:process=":keys"
             android:exported="true"
-            android:label="Free My TV"
+            android:label="RClean TV"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
             <intent-filter>
                 <action android:name="android.accessibilityservice.AccessibilityService" />
@@ -245,14 +245,14 @@
              only adb's shell may write (PhotoInbox checks). -->
         <provider
             android:name=".PhotoInbox"
-            android:authorities="io.freemytv.photos"
+            android:authorities="io.rclean.tv.photos"
             android:exported="true" />
 
         <!-- tools/send_key.py writes keys that stay out of the APK here (the Immich key, Home Assistant's token); only
              adb's shell may write (Secrets checks). -->
         <provider
             android:name=".Secrets"
-            android:authorities="io.freemytv.secrets"
+            android:authorities="io.rclean.tv.secrets"
             android:exported="true" />
 
         <!-- The sleep timer's minutes left over any app, while the timer runs. A process of its own: a foreground
@@ -267,7 +267,7 @@
         <service
             android:name=".NowPlaying"
             android:exported="true"
-            android:label="Free My TV"
+            android:label="RClean TV"
             android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
             <intent-filter>
                 <action android:name="android.service.notification.NotificationListenerService" />

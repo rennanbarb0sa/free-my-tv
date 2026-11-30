@@ -21,7 +21,7 @@ import java.util.List;
 
 /**
  * Keys that must not be in the APK (any app on the TV can read an installed APK): tools/send_key.py writes one from
- * the computer with `adb exec-in content write --uri content://io.freemytv.secrets/<name>`, and `content delete` takes
+ * the computer with `adb exec-in content write --uri content://io.rclean.tv.secrets/<name>`, and `content delete` takes
  * it away; `content query` answers whether one is there and since when, never the value, so the tool can tell it
  * arrived (`exec-in` brings back nothing the TV says). Only adb's shell (or root) may, and only the names in NAMES; each
  * lands in the app's private files. A new feature with a secret adds its name here and reads it with get().
@@ -53,7 +53,7 @@ public class Secrets extends ContentProvider {
         int caller = Binder.getCallingUid();
         if (caller != SHELL_UID && caller != 0) throw new SecurityException("only adb sends keys");
         String name = uri.getLastPathSegment();
-        if (!NAMES.contains(name)) throw new FileNotFoundException("one of " + NAMES + ": content://io.freemytv.secrets/<name>");
+        if (!NAMES.contains(name)) throw new FileNotFoundException("one of " + NAMES + ": content://io.rclean.tv.secrets/<name>");
         return name;
     }
 
