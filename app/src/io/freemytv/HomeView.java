@@ -227,6 +227,13 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     private int tintFrom = TINT_WAIT, tintTo = TINT_WAIT;
     private boolean tinted;   // a card's colour is in (else TINT_WAIT)
     private final Spring tintMix = new Spring(0.7f, 1f, 1);
+    // RClean: with the clock at the top, a soft light of the focused shelf app's colour comes from the top right. Its
+    // shape is a small alpha mask drawn with the paint's colour, so easing the colour makes nothing per frame.
+    private int appTintFrom, appTintTo;
+    private final Spring appTintMix = new Spring(0.5f, 1f, 1), appGlowLevel = new Spring(0.5f, 1f, 0);
+    private String appTintLabel = "";
+    private BitmapShader appGlowShader;
+    private final Paint appGlow = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.DITHER_FLAG);
     // The glass (shelf, drawer) reads that same colour: two flat images blended while it eases (Android 13+, where the
     // glass reads images), so nothing is made per frame. On older TVs the glass is a flat fill of glassLight().
     private int[] tintGlassPx;
@@ -889,6 +896,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         h = height;
         k = w / 1920f;
         screen.set(0, 0, w, h);
+        appGlowShader = null;   // RClean: the light's mask is scaled to the screen
         scene.setSize(w, h);
         watchArt.setScale(k);
         makePaints();
@@ -1006,6 +1014,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         boolean heroMoving = heroFocus.step(dt);
         boolean topMoving = step(topFocus, dt) | topReorderFrame, cardsMoving = step(cardFocus, dt) | step(cardOpen, dt) | cardScroll.step(dt)
                 | step(watchFocus, dt) | watchScroll.step(dt);
+        if (appTintMix.step(dt) | appGlowLevel.step(dt)) sky.invalidate();
         boolean tintMoving = tintMix.step(dt);
         if (tintMoving) {
             sky.invalidate();
@@ -1619,6 +1628,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         boolean same = list.size() == shelf.size();
         for (int i = 0; same && i < list.size(); i++) same = list.get(i).key.equals(shelf.get(i).key);
         shelf = list;
+        updateAppTint(false);
         if (!same || tileFocus.length != list.size()) {
             tileFocus = new Spring[list.size()];
             tileSlide = new Spring[list.size()];
@@ -2439,6 +2449,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         }
         heroChanged |= aim(watchFocus, !sheetOpen && zone == Z_WATCH ? watchIndex : -1, snap);
         updateTint();
+        updateAppTint(snap);
         // The row scrolls so the focused card is at most the third one on screen.
         float watchTo = Math.max(0, Math.min(watchIndex - 2, watching.size() - 3));
         if (watchScroll.target != watchTo || snap) {
@@ -4596,11 +4607,75 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
             }
             fill.setShader(null);
             fill.setColorFilter(null);
+            if (clockMode()) drawAppGlow(c, v);
         }
         imagePaint.setColorFilter(v);
         if (fading && bgFrom != null) drawLightImage(c, bgFrom, bgTo == null ? 1 - e : 1);
         if (bgTo != null) drawLightImage(c, bgTo, fading ? e : 1);
         imagePaint.setColorFilter(null);
+    }
+
+    /**
+     * RClean: the light follows the focused shelf app (or the last one focused), in clock mode only. Old and small TVs
+     * (Ui.LEGACY) change it at once instead of easing, so only one redraw of the background.
+     */
+    private void updateAppTint(boolean snap) {
+        HomeApps.Item it = shelf.isEmpty() ? null : shelf.get(Math.min(shelfIndex, shelf.size() - 1));
+        int color = it == null ? 0 : it.color;
+        String label = it == null || color == 0 ? "" : it.label;
+        boolean jump = snap || Ui.LEGACY;
+        float level = clockMode() && color != 0 ? 1 : 0;
+        boolean changed = false;
+        if (appGlowLevel.target != level) {
+            appGlowLevel.target = level;
+            if (jump) appGlowLevel.snap(level);
+            changed = true;
+        }
+        if (color != 0 && color != appTintTo) {
+            appTintFrom = appGlowLevel.value < 0.01f ? color : blend(appTintFrom, appTintTo, Ui.clamp(appTintMix.value));
+            appTintTo = color;
+            appTintMix.snap(jump ? 1 : 0);
+            appTintMix.target = 1;
+            changed = true;
+        }
+        if (!label.equals(appTintLabel)) {
+            appTintLabel = label;
+            heroDirty = true;
+            heroLayer.invalidate();
+        }
+        if (changed) {
+            sky.invalidate();
+            wake();
+        }
+    }
+
+    private void drawAppGlow(Canvas c, android.graphics.ColorFilter v) {
+        float level = Ui.clamp(appGlowLevel.value);
+        if (level < 0.004f || w <= 0 || h <= 0) return;
+        if (appGlowShader == null) {
+            // An ellipse of light centred at 80% across and 20% down, fading out over most of the screen.
+            int mw = 64, mh = 36;
+            Bitmap mask = Bitmap.createBitmap(mw, mh, Bitmap.Config.ALPHA_8);
+            byte[] a = new byte[mw * mh];
+            for (int y = 0; y < mh; y++) {
+                for (int x = 0; x < mw; x++) {
+                    float dx = (x + 0.5f) / mw - 0.8f, dy = (y + 0.5f) / mh - 0.2f;
+                    float d = (float) Math.sqrt(dx * dx / (0.95f * 0.95f) + dy * dy / (0.85f * 0.85f));
+                    float f = Math.max(0, 1 - d);
+                    a[y * mw + x] = (byte) Math.round(255 * f * f * (3 - 2 * f));
+                }
+            }
+            mask.copyPixelsFromBuffer(java.nio.ByteBuffer.wrap(a));
+            appGlowShader = new BitmapShader(mask, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
+            android.graphics.Matrix m = new android.graphics.Matrix();
+            m.setScale((float) w / mw, (float) h / mh);
+            appGlowShader.setLocalMatrix(m);
+        }
+        appGlow.setShader(appGlowShader);
+        appGlow.setColorFilter(v);
+        appGlow.setColor(blend(appTintFrom, appTintTo, Ui.clamp(appTintMix.value)));
+        appGlow.setAlpha(Math.round(255 * tone(0.32f, 0.55f) * level));
+        c.drawRect(screen, appGlow);
     }
 
     /** The card's colour as a pale tint by day, a deep one at night, with a fixed shade toward the bottom. */
@@ -4723,6 +4798,13 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         float x = MARGIN * k;
         c.drawText(dateText, x - Ui.leftBearing(lDate, dateText), L_DATE_BASE * k, lDate);
         c.drawText(clockText, x - Ui.leftBearing(lClock, clockText), L_CLOCK_BASE * k, lClock);
+        // RClean: the focused app's name under the weather, where the prices and Now Playing would go.
+        if (!appTintLabel.isEmpty() && HomeData.coinCount() == 0 && playingTab == null) {
+            int was = lWeather.getColor();
+            lWeather.setColor(Ui.alpha(was, 0.8f));
+            c.drawText(appTintLabel, x - Ui.leftBearing(lWeather, appTintLabel), L_QUOTES_BASE * k, lWeather);
+            lWeather.setColor(was);
+        }
         HomeData.Weather wx = data.weather;
         if (!Prefs.weather() || Double.isNaN(wx.temp)) return;
         if (data.weatherAt != weatherLineAt || Prefs.version != weatherLinePrefs || !Ui.language.equals(weatherLineLanguage)) {

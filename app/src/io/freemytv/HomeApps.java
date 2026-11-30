@@ -79,12 +79,41 @@ final class HomeApps {
         float logoInk;      // fraction of the logo with ink (thin logos are drawn larger, with the same "weight")
         float logoScale = 1; // size tweak by eye (compact logos need more)
         boolean connected = true;
+        int color;          // RClean: the app's colour, for the background's light (0 = none)
         HomeAssistant.Control control;   // HOME_ASSISTANT: the entity it shows and calls
 
         void setTile(Bitmap b) {
             tile = b;
             tileShader = b == null ? null : new BitmapShader(b, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
         }
+    }
+
+    /**
+     * RClean: one colour for an app's TV art, for the background's light: the average of a tiny copy with its
+     * saturation lifted, ignoring the dark card behind the art. 0 when there is no art or it is all grey.
+     */
+    static int colorOf(Bitmap b) {
+        if (b == null) return 0;
+        Bitmap tiny = Bitmap.createScaledBitmap(b, 16, 9, true);
+        int[] px = new int[16 * 9];
+        tiny.getPixels(px, 0, 16, 0, 0, 16, 9);
+        if (tiny != b) tiny.recycle();
+        long r = 0, g = 0, bl = 0;
+        int n = 0;
+        float[] hsv = new float[3];
+        for (int p : px) {
+            android.graphics.Color.colorToHSV(p, hsv);
+            if (hsv[1] < 0.25f || hsv[2] < 0.2f) continue;   // the card's dark background and greys don't count
+            r += (p >> 16) & 255;
+            g += (p >> 8) & 255;
+            bl += p & 255;
+            n++;
+        }
+        if (n < 4) return 0;
+        android.graphics.Color.RGBToHSV((int) (r / n), (int) (g / n), (int) (bl / n), hsv);
+        hsv[1] = Math.min(1, hsv[1] * 1.3f);
+        hsv[2] = Math.max(0.55f, Math.min(0.9f, hsv[2]));
+        return android.graphics.Color.HSVToColor(hsv);
     }
 
     /**
@@ -200,6 +229,7 @@ final class HomeApps {
                 it.key = pkg;
                 it.label = ri != null ? String.valueOf(ri.loadLabel(pm)) : pkg;
                 it.setTile(appTile(c, null, pkg, 0));
+                it.color = colorOf(it.tile);
             } else {
                 it.key = d[0];
                 it.label = d[1];
@@ -208,6 +238,7 @@ final class HomeApps {
                 if (it.logo != null) it.logoInk = ink(it.logo);
                 it.logoDark = ownLogoCached(c, d[0] + "-dark");
                 it.logoScale = Float.parseFloat(d[5]);
+                it.color = 0xFF000000 | Integer.parseInt(d[3], 16);
             }
             items.add(it);
         }
