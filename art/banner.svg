@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360" viewBox="0 0 320 180">
+<rect width="320" height="180" fill="#0F1115"/>
+<rect x="44" y="50" width="96" height="64" rx="10" fill="none" stroke="#5DCAA5" stroke-width="7"/>
+<path d="M76 124h32" stroke="#5DCAA5" stroke-width="7" stroke-linecap="round"/>
+<path d="M92 66l4 10 10 4-10 4-4 10-4-10-10-4 10-4z" fill="#ffffff"/>
+<path d="M118 60l2 5 5 2-5 2-2 5-2-5-5-2 5-2z" fill="#9FE1CB"/>
+<text x="162" y="98" font-family="Inter" font-size="32" font-weight="600" fill="#ffffff">RClean</text>
+<text x="164" y="122" font-family="Inter" font-size="15" font-weight="500" fill="#9FE1CB" letter-spacing="3">TV</text>
+</svg>
