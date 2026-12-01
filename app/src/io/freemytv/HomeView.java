@@ -116,7 +116,6 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     // Light design (the L_ constants): title, tab bar, three recommendation cards and the shelf.
     // The tab bar is a 68 px capsule; the cards sit on the 5-column grid (the wide one spans 3).
     private static final float L_TITLE_BASE = 130, L_TABBAR_TOP = 158, L_TABBAR_H = 68, L_CARDS_TOP = 262, L_CARD_H = 442;
-    private static final float WATCH_GAP = 40;
     private static final float L_TALL_W = 320, L_CARD_GAP = 40, L_BUTTON = 68, L_BUTTON_GAP = 20, L_BUTTON_CY = 103;
     private static final float L_STATUS = 25, L_STATUS_GAP = 22;
     private static final String[] STATUS_SYMBOLS = {"wifi", "ethernet", "bluetooth", "usb"};
@@ -199,6 +198,10 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     private boolean watchAllowed = true;
     private boolean watchLoaded;   // read at least once: before that, no "nothing half-watched"
     private String[] watchTitles, watchMetas;
+    // RClean: the narrow cards' texts (the open card uses watchTitles and watchMetas).
+    private String[] watchTitlesNarrow, watchMetasNarrow;
+    // RClean: the focused Continue Watching card opens wide, like a pick's (cardOpen).
+    private final Spring[] watchOpen = new Spring[WatchNext.MAX];
     private float watchTextsK;
     private int watchTextsGen = -1;
     private LinearGradient watchSheen, watchRim;   // focus sheen and rim, made once per card size (not per frame)
@@ -668,6 +671,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
             cardRects[i] = new RectF();
         }
         for (int i = 0; i < watchFocus.length; i++) watchFocus[i] = new Spring(0.32f, 0.78f, 0);
+        for (int i = 0; i < watchOpen.length; i++) watchOpen[i] = new Spring(0.32f, 0.78f, i == 0 ? 1 : 0);
         topMode = Prefs.topContent();
         watchArt = new WatchArt(a, () -> {
             heroDirty = true;
@@ -1015,7 +1019,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         boolean statusMoving = step(statusFocus, dt);
         boolean heroMoving = heroFocus.step(dt);
         boolean topMoving = step(topFocus, dt) | topReorderFrame, cardsMoving = step(cardFocus, dt) | step(cardOpen, dt) | cardScroll.step(dt)
-                | step(watchFocus, dt) | watchScroll.step(dt);
+                | step(watchFocus, dt) | step(watchOpen, dt) | watchScroll.step(dt);
         if (appTintMix.step(dt) | appGlowLevel.step(dt)) sky.invalidate();
         boolean tintMoving = tintMix.step(dt);
         if (tintMoving) {
@@ -1436,7 +1440,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     /** Contrast changes only with the background or the day/night text colours. */
     private void applyWatchContrast() {
         int card = blend(tintFrom, tintTo, Ui.clamp(tintMix.value));
-        int behind = plainAt((L_CARDS_TOP + WatchArt.H + 70) * k / Math.max(1, h), card);
+        int behind = plainAt((L_CARDS_TOP + L_CARD_H + 70) * k / Math.max(1, h), card);
         int quoteBg = plainAt((L_TABBAR_TOP + L_TABBAR_H / 2) * k / Math.max(1, h), card);
         int title = lCardTitle.getColor(), meta = lCardMeta.getColor(), quote = lQuote.getColor();
         if (!watchColorsReady || behind != watchTextBg || quoteBg != watchQuoteBg
@@ -2450,10 +2454,11 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
             handler.postDelayed(bgFollow, BG_FOLLOW_MS);
         }
         heroChanged |= aim(watchFocus, !sheetOpen && zone == Z_WATCH ? watchIndex : -1, snap);
+        heroChanged |= aim(watchOpen, watchIndex, snap);
         updateTint();
         updateAppTint(snap);
-        // The row scrolls so the focused card is at most the third one on screen.
-        float watchTo = Math.max(0, Math.min(watchIndex - 2, watching.size() - 3));
+        // As the picks: the row scrolls so the focused (wide) card is at most the third one on screen.
+        float watchTo = Math.max(0, watchIndex - 2);
         if (watchScroll.target != watchTo || snap) {
             heroChanged = true;
             if (snap) watchScroll.snap(watchTo); else watchScroll.target = watchTo;
@@ -3035,7 +3040,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
             watchRect(i, hitBox);
             if (hitBox.left > w || hitBox.right <= watchLeftEdge()) continue;
             if (!hitBox.contains(x, y)) continue;
-            return still && Math.max(0, Math.min(i - 2, watching.size() - 3)) != watchScroll.target ? -1 : i;
+            return still && Math.max(0, i - 2) != watchScroll.target ? -1 : i;
         }
         return -1;
     }
@@ -4204,10 +4209,35 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     }
 
     /** Card i's place on screen (without its focus growth), scrolled with the row. */
+    /** RClean: the same places as the picks' cards (layoutCards): the focused one wide, the others narrow. */
     private void watchRect(int i, RectF out) {
-        float step = (WatchArt.W + WATCH_GAP) * k;
-        float x = MARGIN * k + i * step - watchScroll.value * step, y = L_CARDS_TOP * k;
-        out.set(x, y, x + WatchArt.W * k, y + WatchArt.H * k);
+        float g = L_CARD_GAP * k, tall = L_TALL_W * k, wide = watchWideW();
+        float x = MARGIN * k - watchScroll.value * (tall + g), y = L_CARDS_TOP * k;
+        for (int j = 0; j < i; j++) x += watchCardW(j, tall, wide) + g;
+        out.set(x, y, x + watchCardW(i, tall, wide), y + L_CARD_H * k);
+    }
+
+    private float watchWideW() {
+        return (CONTENT_R - MARGIN) * k - 2 * L_TALL_W * k - 2 * L_CARD_GAP * k;
+    }
+
+    private float watchCardW(int i, float tall, float wide) {
+        return Math.max(tall * 0.5f, tall + (wide - tall) * watchOpen[i].value);
+    }
+
+    /** The picture filling the cell, cropped at the center on whichever side is longer (never stretched). */
+    private void fillImage(Canvas c, Bitmap image, BitmapShader shader, RectF cell, float r) {
+        float iw = image.getWidth(), ih = image.getHeight();
+        float sc = Math.max(cell.width() / iw, cell.height() / ih);
+        float vw = cell.width() / sc, vh = cell.height() / sc, sl = (iw - vw) / 2, st = (ih - vh) / 2;
+        c.save();
+        c.translate(cell.left, cell.top);
+        c.scale(sc, sc);
+        c.translate(-sl, -st);
+        imageFill.setShader(shader);
+        c.drawRoundRect(sl, st, sl + vw, st + vh, r / sc, r / sc, imageFill);
+        imageFill.setShader(null);
+        c.restore();
     }
 
     /** Each card's title and details line ("Netflix · S2 E5 · 23 min left"), cut to the card's width once per list. */
@@ -4215,16 +4245,20 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         int n = watching.size();
         watchTitles = new String[n];
         watchMetas = new String[n];
+        watchTitlesNarrow = new String[n];
+        watchMetasNarrow = new String[n];
         TextPaint tp = new TextPaint(lCardTitle), mp = new TextPaint(lCardMeta);
-        float width = WatchArt.W * k;
+        float width = watchWideW(), narrow = L_TALL_W * k;
         for (int i = 0; i < n; i++) {
             WatchNext.Item it = watching.get(i);
             watchTitles[i] = TextUtils.ellipsize(it.title, tp, width, TextUtils.TruncateAt.END).toString();
+            watchTitlesNarrow[i] = TextUtils.ellipsize(it.title, tp, narrow, TextUtils.TruncateAt.END).toString();
             StringBuilder meta = new StringBuilder(it.app == null ? "" : it.app);
             if (it.episode != null) meta.append(meta.length() > 0 ? " · " : "").append(it.episode);
             String left = timeLeft(it);
             if (left != null) meta.append(meta.length() > 0 ? " · " : "").append(left);
             watchMetas[i] = TextUtils.ellipsize(meta.toString(), mp, width, TextUtils.TruncateAt.END).toString();
+            watchMetasNarrow[i] = TextUtils.ellipsize(meta.toString(), mp, narrow, TextUtils.TruncateAt.END).toString();
         }
         watchTextsK = k;
         watchTextsGen = Ui.generation;
@@ -4301,7 +4335,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         cell.set(cx - bw * s / 2, cy - bh * s / 2, cx + bw * s / 2, cy + bh * s / 2);
         Bitmap img = watchArt.get(it.pictureUri, it.pictureKey, it.bannerKey, it.pkg);
         if (img != null) {
-            roundImage(c, img, watchArt.shader(img), cell, r);
+            fillImage(c, img, watchArt.shader(img), cell, r);
         } else {
             fill.setShader(null);
             fill.setColor(tone(0xFFDADADF, 0xFF2C2C2E));
@@ -4320,10 +4354,12 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         }
         if (f > 0.01f) {
             // Drawn at the card's resting size, scaled with it: the gradients are made once, not on every frame.
-            if (watchSheen == null || watchShaderW != bw) {
-                watchSheen = new LinearGradient(-bw / 2, -bh / 2, 0, bh / 2, 0x38FFFFFF, 0x00FFFFFF, Shader.TileMode.CLAMP);
+            // Made for the card's height only (the width changes as it opens): nothing is made while it moves.
+            if (watchSheen == null || watchShaderW != bh) {
+                float sw = watchWideW();
+                watchSheen = new LinearGradient(-sw / 2, -bh / 2, 0, bh / 2, 0x38FFFFFF, 0x00FFFFFF, Shader.TileMode.CLAMP);
                 watchRim = new LinearGradient(0, -bh / 2, 0, bh / 2, 0xE6FFFFFF, 0x59FFFFFF, Shader.TileMode.CLAMP);
-                watchShaderW = bw;
+                watchShaderW = bh;
             }
             int alpha = Math.round(255 * f);
             c.save();
@@ -4342,8 +4378,10 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
             rim.setAlpha(255);
             c.restore();
         }
-        c.drawText(watchTitles[i], textLeft, textTop + 46 * k, lCardTitle);
-        if (!watchMetas[i].isEmpty()) c.drawText(watchMetas[i], textLeft, textTop + 80 * k, lCardMeta);
+        boolean open = watchOpen[i].value > 0.5f;
+        String title = open ? watchTitles[i] : watchTitlesNarrow[i], meta = open ? watchMetas[i] : watchMetasNarrow[i];
+        c.drawText(title, textLeft, textTop + 46 * k, lCardTitle);
+        if (!meta.isEmpty()) c.drawText(meta, textLeft, textTop + 80 * k, lCardMeta);
     }
 
     /** Resumes it where you left it (the app's own link); if that link can't be used, the app itself. */

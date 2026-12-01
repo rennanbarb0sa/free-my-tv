@@ -35,7 +35,9 @@ import java.util.concurrent.Executors;
  */
 final class WatchArt {
     /** The card in the 1920×1080 layout; the pictures are made at this times the UI's scale (setScale). */
-    static final int W = 520, H = 292;
+    // RClean: the focused card opens as wide as a pick's (1040 x 442 at 1080p), so the pictures are made larger; a
+    // little smaller on old and small TVs (Ui.LEGACY), where memory counts more than sharpness.
+    static final int W = Ui.LEGACY ? 640 : 800, H = Ui.LEGACY ? 360 : 450;
     private static final int MAX_BYTES = 8 << 20;
     /** At most this many pixels decoded (~8 MB): a 60000×300 picture is sampled down before it's decoded. */
     private static final long MAX_PIXELS = 2_000_000;
@@ -56,7 +58,7 @@ final class WatchArt {
     private final Map<Bitmap, BitmapShader> shaders = new HashMap<>();   // for the rounded corners, made with the picture
     private final Map<String, Bitmap> cache = new LinkedHashMap<String, Bitmap>(16, 0.75f, true) {
         @Override protected boolean removeEldestEntry(Map.Entry<String, Bitmap> eldest) {
-            if (size() <= 16) return false;   // ~600 KB each at 1080p: the row and a little more
+            if (size() <= (Ui.LEGACY ? 12 : 14)) return false;   // RClean: ~1.4 MB each at 1080p (0.9 MB on LEGACY)
             shaders.remove(eldest.getValue());
             return true;
         }
