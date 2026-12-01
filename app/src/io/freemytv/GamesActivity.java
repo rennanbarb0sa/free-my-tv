@@ -1,0 +1,1033 @@
+package io.freemytv;
+
+import android.app.Activity;
+import android.content.ActivityNotFoundException;
+import android.content.ComponentName;
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.RectF;
+import android.net.Uri;
+import android.Manifest;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Environment;
+import android.os.Handler;
+import android.os.Looper;
+import android.text.TextPaint;
+import android.text.TextUtils;
+import android.view.InputDevice;
+import android.view.KeyEvent;
+import android.view.View;
+
+import java.io.BufferedInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.net.URL;
+import java.net.URLDecoder;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
+import java.security.SecureRandom;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
+
+/**
+ * RClean: the Games screen. A shelf of Super Nintendo and Nintendo 64 games kept in /sdcard/RClean/Jogos/<console>,
+ * opened in RetroArch; games come in from a phone or computer (a page this screen serves on the home network while
+ * "Adicionar jogos" is open) or from a USB drive, and are sorted by console on the way in. It runs in its own process
+ * (:games), so nothing here can take the home screen down. Texts are in Portuguese only (this fork is for Brazil).
+ */
+public final class GamesActivity extends Activity {
+    static final String SNES = "Super Nintendo", N64 = "Nintendo 64";
+    private static final String[] SNES_EXT = {"sfc", "smc", "fig", "swc"}, N64_EXT = {"z64", "n64", "v64"};
+    private static final String[] RETROARCH = {"com.retroarch.aarch64", "com.retroarch", "com.retroarch.ra32"};
+    private static final long MAX_GAME = 256L << 20;
+
+    private final Handler ui = new Handler(Looper.getMainLooper());
+    private final ExecutorService work = Executors.newSingleThreadExecutor();
+    private final ExecutorService covers = Executors.newSingleThreadExecutor();
+    private GamesView view;
+    private Upload upload;
+
+    /** All-files access (Android 11 and newer) or, before, the storage permission. */
+    boolean storageOk() {
+        return Build.VERSION.SDK_INT >= 30 ? Environment.isExternalStorageManager()
+                : checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    static File root() {
+        return new File(Environment.getExternalStorageDirectory(), "RClean/Jogos");
+    }
+
+    @Override protected void onCreate(Bundle state) {
+        super.onCreate(state);
+        Ui.init(this);
+        view = new GamesView(this);
+        setContentView(view);
+        view.requestFocus();
+        work.execute(this::prepare);
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        work.execute(this::scan);
+    }
+
+    @Override protected void onPause() {
+        super.onPause();
+        stopUpload();
+    }
+
+    @Override protected void onDestroy() {
+        super.onDestroy();
+        stopUpload();
+        work.shutdownNow();
+        covers.shutdownNow();
+    }
+
+    // MARK: - Storage permission and the library
+
+    /**
+     * Games live in shared storage, which both this app and RetroArch must read: all-files access for both, granted
+     * through the TV's own ADB (as the rest of the app's changes), once.
+     */
+    private void prepare() {
+        if (!storageOk() || retroArch() != null && !retroArchGranted()) {
+            try (Adb adb = Adb.connect(getApplicationContext(), 10_000, null)) {
+                adb.shell("appops set " + getPackageName() + " MANAGE_EXTERNAL_STORAGE allow; pm grant " + getPackageName()
+                        + " android.permission.READ_EXTERNAL_STORAGE; pm grant " + getPackageName()
+                        + " android.permission.WRITE_EXTERNAL_STORAGE");
+                for (String pkg : RETROARCH) {
+                    if (!installed(pkg)) continue;
+                    adb.shell("appops set " + pkg + " MANAGE_EXTERNAL_STORAGE allow; pm grant " + pkg
+                            + " android.permission.READ_EXTERNAL_STORAGE; pm grant " + pkg
+                            + " android.permission.WRITE_EXTERNAL_STORAGE");
+                }
+                getSharedPreferences("games", MODE_PRIVATE).edit().putBoolean("ra_granted", true).apply();
+            } catch (IOException | RuntimeException e) {
+                AppLog.w("games: storage access: " + e);
+            }
+        }
+        for (String c : new String[] {SNES, N64}) new File(root(), c).mkdirs();
+        scan();
+    }
+
+    private boolean retroArchGranted() {
+        return getSharedPreferences("games", MODE_PRIVATE).getBoolean("ra_granted", false);
+    }
+
+    private boolean installed(String pkg) {
+        try {
+            getPackageManager().getPackageInfo(pkg, 0);
+            return true;
+        } catch (PackageManager.NameNotFoundException e) {
+            return false;
+        }
+    }
+
+    String retroArch() {
+        for (String pkg : RETROARCH) if (installed(pkg)) return pkg;
+        return null;
+    }
+
+    static final class Game {
+        String console, name;
+        File file;
+    }
+
+    /** Reads the two console folders and any USB drive's games (off the UI thread). */
+    private void scan() {
+        final List<Game> games = new ArrayList<>();
+        boolean readable = storageOk();
+        if (readable) {
+            for (String c : new String[] {SNES, N64}) {
+                File[] files = new File(root(), c).listFiles();
+                if (files == null) continue;
+                for (File f : files) {
+                    if (!f.isFile() || console(f.getName()) == null) continue;
+                    Game g = new Game();
+                    g.console = c;
+                    g.file = f;
+                    g.name = cleanName(f.getName());
+                    games.add(g);
+                }
+            }
+            Collections.sort(games, (a, b) -> a.name.compareToIgnoreCase(b.name));
+        }
+        final List<File> usb = readable ? usbGames() : new ArrayList<>();
+        ui.post(() -> view.setGames(games, usb, readable));
+        for (Game g : games) covers.execute(() -> cover(g));
+    }
+
+    /** Games on USB drives that aren't in the library yet (by name). */
+    private List<File> usbGames() {
+        List<File> out = new ArrayList<>();
+        File[] vols = new File("/storage").listFiles();
+        if (vols == null) return out;
+        for (File v : vols) {
+            if (v.getName().equals("emulated") || v.getName().equals("self")) continue;
+            walk(v, 0, out);
+        }
+        List<File> fresh = new ArrayList<>();
+        for (File f : out) {
+            String c = console(f.getName());
+            if (c != null && new File(new File(root(), c), f.getName()).exists()) continue;
+            fresh.add(f);
+        }
+        return fresh;
+    }
+
+    private static void walk(File dir, int depth, List<File> out) {
+        File[] files = dir.listFiles();
+        if (files == null || depth > 4 || out.size() > 500) return;
+        for (File f : files) {
+            if (f.isDirectory()) {
+                if (!f.getName().startsWith(".")) walk(f, depth + 1, out);
+            } else {
+                String n = f.getName().toLowerCase(Locale.ROOT);
+                if (console(n) != null || n.endsWith(".zip")) out.add(f);
+            }
+        }
+    }
+
+    /** The console a file name belongs to, by its extension; null if it's not a game (or a .zip, read inside). */
+    static String console(String name) {
+        String n = name.toLowerCase(Locale.ROOT);
+        int dot = n.lastIndexOf('.');
+        if (dot < 0) return null;
+        String ext = n.substring(dot + 1);
+        for (String e : SNES_EXT) if (e.equals(ext)) return SNES;
+        for (String e : N64_EXT) if (e.equals(ext)) return N64;
+        return null;
+    }
+
+    /** "Super_Mario World (USA) [!].sfc" → "Super Mario World". */
+    static String cleanName(String file) {
+        String n = file;
+        int dot = n.lastIndexOf('.');
+        if (dot > 0) n = n.substring(0, dot);
+        n = n.replaceAll("\\([^)]*\\)|\\[[^]]*\\]", "").replace('_', ' ').replaceAll("\\s+", " ").trim();
+        return n.isEmpty() ? file : n;
+    }
+
+    /** Where a game file coming in goes; returns what happened, for the page and the screen. */
+    String organize(String name, InputStream in, long size) throws IOException {
+        if (!storageOk()) return "Sem acesso ao armazenamento";
+        String lower = name.toLowerCase(Locale.ROOT);
+        if (lower.endsWith(".zip")) {
+            String result = "Sem jogo dentro do .zip";
+            try (ZipInputStream zip = new ZipInputStream(new BufferedInputStream(in))) {
+                ZipEntry e;
+                while ((e = zip.getNextEntry()) != null) {
+                    String inner = new File(e.getName()).getName();
+                    if (e.isDirectory() || console(inner) == null) continue;
+                    result = place(inner, zip, -1);
+                    break;
+                }
+            }
+            return result;
+        }
+        if (console(name) == null) {
+            drain(in, size);
+            return "Não é jogo: recusado";
+        }
+        return place(name, in, size);
+    }
+
+    private String place(String name, InputStream in, long size) throws IOException {
+        String c = console(name);
+        File dir = new File(root(), c);
+        dir.mkdirs();
+        File out = new File(dir, new File(name).getName());
+        if (out.exists()) {
+            drain(in, size);
+            return "Repetido: ignorado";
+        }
+        File part = new File(dir, "." + out.getName() + ".part");
+        long n = 0;
+        try (OutputStream o = new FileOutputStream(part)) {
+            byte[] buf = new byte[64 * 1024];
+            int r;
+            while ((size < 0 || n < size) && (r = in.read(buf, 0, (int) (size < 0 ? buf.length : Math.min(buf.length, size - n)))) > 0) {
+                o.write(buf, 0, r);
+                n += r;
+                if (n > MAX_GAME) throw new IOException("arquivo grande demais");
+            }
+        } catch (IOException e) {
+            part.delete();
+            throw e;
+        }
+        if (size >= 0 && n < size || !part.renameTo(out)) {
+            part.delete();
+            return "Erro ao salvar";
+        }
+        work.execute(this::scan);
+        return c;
+    }
+
+    private static void drain(InputStream in, long size) throws IOException {
+        byte[] buf = new byte[64 * 1024];
+        long n = 0;
+        int r;
+        while ((size < 0 || n < size) && (r = in.read(buf)) > 0) n += r;
+    }
+
+    void copyFromUsb(List<File> files) {
+        work.execute(() -> {
+            int ok = 0;
+            for (File f : files) {
+                try (InputStream in = new FileInputStream(f)) {
+                    String r = organize(f.getName(), in, f.length());
+                    if (r.equals(SNES) || r.equals(N64)) ok++;
+                } catch (IOException | RuntimeException e) {
+                    AppLog.w("games: usb copy " + f.getName() + ": " + e);
+                }
+            }
+            final int copied = ok;
+            ui.post(() -> view.message(copied + (copied == 1 ? " jogo copiado do pendrive." : " jogos copiados do pendrive.")));
+            scan();
+        });
+    }
+
+    // MARK: - Covers (libretro-thumbnails, by the file's No-Intro name)
+
+    private final Map<String, Bitmap> coverCache = Collections.synchronizedMap(new HashMap<>());
+
+    Bitmap coverOf(Game g) {
+        return coverCache.get(g.file.getPath());
+    }
+
+    private void cover(Game g) {
+        File dir = new File(getCacheDir(), "covers/" + g.console);
+        dir.mkdirs();
+        String base = g.file.getName();
+        int dot = base.lastIndexOf('.');
+        if (dot > 0) base = base.substring(0, dot);
+        File cached = new File(dir, base + ".png");
+        File missing = new File(dir, base + ".none");
+        if (!cached.exists() && !missing.exists()) {
+            String system = g.console.equals(SNES) ? "Nintendo - Super Nintendo Entertainment System" : "Nintendo - Nintendo 64";
+            String safe = base.replaceAll("[&*/:`<>?\\\\|\"]", "_");
+            try {
+                URL url = new URL("https://thumbnails.libretro.com/" + enc(system) + "/Named_Boxarts/" + enc(safe) + ".png");
+                HttpURLConnection http = (HttpURLConnection) url.openConnection();
+                http.setConnectTimeout(8000);
+                http.setReadTimeout(10000);
+                http.setInstanceFollowRedirects(true);
+                if (http.getResponseCode() == 200) {
+                    byte[] data = NetPicture.readAll(http.getInputStream(), 4 << 20, System.currentTimeMillis() + 15_000);
+                    try (OutputStream o = new FileOutputStream(cached)) {
+                        o.write(data);
+                    }
+                } else {
+                    missing.createNewFile();
+                }
+                http.disconnect();
+            } catch (IOException | RuntimeException e) {
+                AppLog.w("games: cover " + base + ": " + e);
+            }
+        }
+        if (cached.exists()) {
+            BitmapFactory.Options o = new BitmapFactory.Options();
+            o.inSampleSize = 2;
+            Bitmap b = BitmapFactory.decodeFile(cached.getPath(), o);
+            if (b != null) {
+                coverCache.put(g.file.getPath(), b);
+                ui.post(view::invalidate);
+            }
+        }
+    }
+
+    private static String enc(String s) {
+        try {
+            return URLEncoder.encode(s, "UTF-8").replace("+", "%20");
+        } catch (java.io.UnsupportedEncodingException e) {
+            return s;
+        }
+    }
+
+    // MARK: - Playing
+
+    void play(Game g) {
+        String pkg = retroArch();
+        if (pkg == null) {
+            view.showRetroArchMissing();
+            return;
+        }
+        String core = g.console.equals(SNES) ? "snes9x_libretro_android.so" : "mupen64plus_next_gles3_libretro_android.so";
+        Intent i = new Intent(Intent.ACTION_MAIN)
+                .setComponent(new ComponentName(pkg, "com.retroarch.browser.retroactivity.RetroActivityFuture"))
+                .putExtra("ROM", g.file.getAbsolutePath())
+                .putExtra("LIBRETRO", "/data/data/" + pkg + "/cores/" + core)
+                .putExtra("CONFIGFILE", Environment.getExternalStorageDirectory() + "/Android/data/" + pkg + "/files/retroarch.cfg")
+                .putExtra("QUITFOCUS", "")
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        try {
+            startActivity(i);
+            noteRecent(g);
+        } catch (ActivityNotFoundException | SecurityException e) {
+            view.message("Não consegui abrir o RetroArch: " + e.getMessage());
+        }
+    }
+
+    void openStore() {
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=com.retroarch")));
+        } catch (ActivityNotFoundException e) {
+            view.message("Abra a Play Store na TV e procure por RetroArch.");
+        }
+    }
+
+    private SharedPreferences prefs() {
+        return getSharedPreferences("games", MODE_PRIVATE);
+    }
+
+    List<String> recents() {
+        String s = prefs().getString("recent", "");
+        List<String> out = new ArrayList<>();
+        for (String p : s.split("\n")) if (!p.isEmpty()) out.add(p);
+        return out;
+    }
+
+    private void noteRecent(Game g) {
+        List<String> r = recents();
+        r.remove(g.file.getPath());
+        r.add(0, g.file.getPath());
+        while (r.size() > 30) r.remove(r.size() - 1);
+        prefs().edit().putString("recent", TextUtils.join("\n", r)).apply();
+    }
+
+    Set<String> favorites() {
+        return new HashSet<>(prefs().getStringSet("fav", Collections.emptySet()));
+    }
+
+    void toggleFavorite(Game g) {
+        Set<String> f = favorites();
+        if (!f.remove(g.file.getPath())) f.add(g.file.getPath());
+        prefs().edit().putStringSet("fav", f).apply();
+    }
+
+    // MARK: - Adding games from a phone or computer
+
+    /** The address of the upload page, or null if there's no home network. */
+    String startUpload() {
+        stopUpload();
+        InetAddress ip = KeyPage.lanAddress(this);
+        if (ip == null) return null;
+        try {
+            upload = new Upload(ip);
+            return "http://" + ip.getHostAddress() + ":" + upload.server.getLocalPort() + "/" + upload.token;
+        } catch (IOException e) {
+            AppLog.w("games: upload server: " + e);
+            return null;
+        }
+    }
+
+    void stopUpload() {
+        if (upload != null) upload.close();
+        upload = null;
+    }
+
+    /** One small page and one PUT per file, on the TV's home-network address, only while the panel is open. */
+    private final class Upload implements Runnable {
+        final ServerSocket server;
+        final String token;
+        volatile boolean open = true;
+
+        Upload(InetAddress ip) throws IOException {
+            server = new ServerSocket(0, 8, ip);
+            // No 0/o, 1/l/i: easy to type from what the TV shows.
+            String chars = "abcdefghjkmnpqrstuvwxyz23456789";
+            SecureRandom r = new SecureRandom();
+            StringBuilder t = new StringBuilder();
+            for (int i = 0; i < 8; i++) t.append(chars.charAt(r.nextInt(chars.length())));
+            token = t.toString();
+            new Thread(this, "games-upload").start();
+        }
+
+        void close() {
+            open = false;
+            try { server.close(); } catch (IOException ignored) { }
+        }
+
+        @Override public void run() {
+            while (open) {
+                try {
+                    final Socket s = server.accept();
+                    new Thread(() -> serve(s), "games-upload-client").start();
+                } catch (IOException | RuntimeException e) {
+                    if (open) AppLog.w("games: accept: " + e);
+                    return;
+                }
+            }
+        }
+
+        private void serve(Socket s) {
+            try (Socket socket = s) {
+                socket.setSoTimeout(60_000);
+                InputStream in = new BufferedInputStream(socket.getInputStream());
+                String head = readHead(in);
+                String[] line = head.split("\r\n", 2)[0].split(" ");
+                if (line.length < 2) return;
+                String method = line[0], path = line[1];
+                OutputStream out = socket.getOutputStream();
+                if (method.equals("GET") && path.equals("/" + token)) {
+                    reply(out, 200, "text/html; charset=utf-8", page());
+                } else if (method.equals("PUT") && path.startsWith("/" + token + "/f?n=")) {
+                    String name = new File(URLDecoder.decode(path.substring(path.indexOf("?n=") + 3), "UTF-8")).getName();
+                    long size = contentLength(head);
+                    if (size < 0 || size > MAX_GAME) {
+                        reply(out, 413, "text/plain; charset=utf-8", "Arquivo grande demais");
+                        return;
+                    }
+                    String result = organize(name, in, size);
+                    ui.post(() -> view.arrived(name, result));
+                    reply(out, 200, "text/plain; charset=utf-8", result);
+                } else {
+                    reply(out, 404, "text/plain; charset=utf-8", "Página expirada: abra Adicionar jogos de novo na TV.");
+                }
+            } catch (IOException | RuntimeException e) {
+                AppLog.w("games: upload: " + e);
+            }
+        }
+    }
+
+    private static String readHead(InputStream in) throws IOException {
+        ByteArrayOutputStream b = new ByteArrayOutputStream();
+        int c, match = 0;
+        byte[] end = {'\r', '\n', '\r', '\n'};
+        while ((c = in.read()) >= 0) {
+            b.write(c);
+            match = c == end[match] ? match + 1 : (c == '\r' ? 1 : 0);
+            if (match == 4 || b.size() > 16 * 1024) break;
+        }
+        return new String(b.toByteArray(), StandardCharsets.ISO_8859_1);
+    }
+
+    private static long contentLength(String head) {
+        for (String l : head.split("\r\n")) {
+            int colon = l.indexOf(':');
+            if (colon > 0 && l.substring(0, colon).trim().equalsIgnoreCase("content-length")) {
+                try {
+                    return Long.parseLong(l.substring(colon + 1).trim());
+                } catch (NumberFormatException e) {
+                    return -1;
+                }
+            }
+        }
+        return -1;
+    }
+
+    private static void reply(OutputStream out, int code, String type, String body) throws IOException {
+        byte[] b = body.getBytes(StandardCharsets.UTF_8);
+        String status = code == 200 ? "OK" : code == 404 ? "Not Found" : "Error";
+        out.write(("HTTP/1.1 " + code + " " + status + "\r\nContent-Type: " + type + "\r\nContent-Length: " + b.length
+                + "\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.ISO_8859_1));
+        out.write(b);
+        out.flush();
+    }
+
+    private static String page() {
+        return "<!doctype html><html lang=pt-BR><meta name=viewport content='width=device-width,initial-scale=1'>"
+                + "<title>RClean TV · Jogos</title><style>body{font-family:system-ui,sans-serif;background:#0F1115;color:#eee;"
+                + "max-width:560px;margin:auto;padding:24px}h1{font-weight:600}label{display:block;border:2px dashed #5DCAA5;"
+                + "border-radius:14px;padding:36px;text-align:center;cursor:pointer;color:#9FE1CB}input{display:none}"
+                + "li{margin:6px 0;list-style:none}small{color:#aaa}</style><h1>Enviar jogos para a TV</h1>"
+                + "<p><small>Super Nintendo (.sfc .smc) e Nintendo 64 (.z64 .n64 .v64), ou .zip com um jogo dentro. "
+                + "O console é reconhecido sozinho.</small></p><label>Escolher arquivos<input id=f type=file multiple></label>"
+                + "<ul id=l></ul><script>var l=document.getElementById('l');document.getElementById('f').onchange="
+                + "async function(e){for(const file of e.target.files){var li=document.createElement('li');"
+                + "li.textContent=file.name+': enviando…';l.appendChild(li);try{var r=await fetch(location.pathname+"
+                + "'/f?n='+encodeURIComponent(file.name),{method:'PUT',body:file});li.textContent=file.name+': '+"
+                + "await r.text();}catch(x){li.textContent=file.name+': erro ('+x+')';}}};</script>";
+    }
+
+    // MARK: - The screen
+
+    static final class GamesView extends View {
+        private static final int Z_TOP = 0, Z_GRID = 1;
+        private static final String[] TABS = {SNES, N64, "Recentes", "Favoritos"};
+        private static final String[] BUTTONS = {"Adicionar jogos", "Controle"};
+        private static final int COLS = 6;
+        private static final int P_NONE = 0, P_ADD = 1, P_PAD = 2, P_RETRO = 3;
+
+        private final GamesActivity a;
+        private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG), stroke = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final TextPaint title = new TextPaint(Paint.ANTI_ALIAS_FLAG), text = new TextPaint(Paint.ANTI_ALIAS_FLAG),
+                small = new TextPaint(Paint.ANTI_ALIAS_FLAG), big = new TextPaint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint image = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG);
+        private final RectF r = new RectF();
+        private List<Game> all = new ArrayList<>();
+        private List<Game> shown = new ArrayList<>();
+        private List<File> usb = new ArrayList<>();
+        private boolean readable = true, scanned;
+        private int zone = Z_GRID, tab, top, index, scrollRow, panel;
+        private String note, address;
+        private final List<String> arrivals = new ArrayList<>();
+        private final Set<Integer> pressed = new HashSet<>(), tested = new HashSet<>();
+        private float k = 1;
+
+        GamesView(GamesActivity a) {
+            super(a);
+            this.a = a;
+            setFocusable(true);
+            setFocusableInTouchMode(true);
+            title.setTypeface(Ui.semibold);
+            text.setTypeface(Ui.medium);
+            small.setTypeface(Ui.regular);
+            big.setTypeface(Ui.semibold);
+            stroke.setStyle(Paint.Style.STROKE);
+        }
+
+        void setGames(List<Game> games, List<File> usb, boolean readable) {
+            this.all = games;
+            this.usb = usb;
+            this.readable = readable;
+            scanned = true;
+            refilter();
+        }
+
+        private void refilter() {
+            List<Game> out = new ArrayList<>();
+            if (tab < 2) {
+                for (Game g : all) if (g.console.equals(TABS[tab])) out.add(g);
+            } else if (tab == 2) {
+                for (String p : a.recents()) for (Game g : all) if (g.file.getPath().equals(p)) out.add(g);
+            } else {
+                Set<String> f = a.favorites();
+                for (Game g : all) if (f.contains(g.file.getPath())) out.add(g);
+            }
+            shown = out;
+            index = Math.min(index, Math.max(0, shown.size() - 1));
+            if (shown.isEmpty() && zone == Z_GRID) {
+                zone = Z_TOP;
+                top = tab;
+            }
+            invalidate();
+        }
+
+        void message(String m) {
+            note = m;
+            invalidate();
+            postDelayed(() -> {
+                if (m.equals(note)) {
+                    note = null;
+                    invalidate();
+                }
+            }, 5000);
+        }
+
+        void arrived(String name, String result) {
+            arrivals.add(0, name + "  ·  " + result);
+            while (arrivals.size() > 6) arrivals.remove(arrivals.size() - 1);
+            invalidate();
+        }
+
+        void showRetroArchMissing() {
+            panel = P_RETRO;
+            invalidate();
+        }
+
+        // Keys
+
+        @Override public boolean onKeyDown(int code, KeyEvent e) {
+            if (panel == P_PAD && KeyEvent.isGamepadButton(code) || panel == P_PAD && isDpad(code) && fromPad(e)) {
+                pressed.add(code);
+                tested.add(code);
+                invalidate();
+                return true;
+            }
+            boolean ok = code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_ENTER || code == KeyEvent.KEYCODE_BUTTON_A;
+            if (ok) {
+                e.startTracking();
+                return true;
+            }
+            if (code == KeyEvent.KEYCODE_BACK || code == KeyEvent.KEYCODE_BUTTON_B) {
+                if (panel != P_NONE) {
+                    closePanel();
+                    return true;
+                }
+                a.finish();
+                return true;
+            }
+            if (panel != P_NONE) return true;
+            switch (code) {
+                case KeyEvent.KEYCODE_DPAD_LEFT: move(-1, 0); return true;
+                case KeyEvent.KEYCODE_DPAD_RIGHT: move(1, 0); return true;
+                case KeyEvent.KEYCODE_DPAD_UP: move(0, -1); return true;
+                case KeyEvent.KEYCODE_DPAD_DOWN: move(0, 1); return true;
+                default: return super.onKeyDown(code, e);
+            }
+        }
+
+        @Override public boolean onKeyLongPress(int code, KeyEvent e) {
+            if (panel == P_NONE && zone == Z_GRID && index < shown.size()) {
+                Game g = shown.get(index);
+                a.toggleFavorite(g);
+                message(a.favorites().contains(g.file.getPath()) ? "Adicionado aos favoritos" : "Removido dos favoritos");
+                if (tab == 3) refilter();
+                return true;
+            }
+            return false;
+        }
+
+        @Override public boolean onKeyUp(int code, KeyEvent e) {
+            if (panel == P_PAD && pressed.remove(code)) {
+                invalidate();
+                return true;
+            }
+            boolean ok = code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_ENTER || code == KeyEvent.KEYCODE_BUTTON_A;
+            if (ok && !e.isCanceled() && (e.getFlags() & KeyEvent.FLAG_CANCELED_LONG_PRESS) == 0) {
+                activate();
+                return true;
+            }
+            return super.onKeyUp(code, e);
+        }
+
+        private static boolean isDpad(int code) {
+            return code >= KeyEvent.KEYCODE_DPAD_UP && code <= KeyEvent.KEYCODE_DPAD_RIGHT;
+        }
+
+        private static boolean fromPad(KeyEvent e) {
+            InputDevice d = e.getDevice();
+            return d != null && (d.getSources() & InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD;
+        }
+
+        private void move(int dx, int dy) {
+            if (zone == Z_TOP) {
+                if (dy > 0) {
+                    if (!shown.isEmpty()) zone = Z_GRID;
+                } else if (dx != 0) {
+                    int n = TABS.length + BUTTONS.length;
+                    top = Math.max(0, Math.min(n - 1, top + dx));
+                    if (top < TABS.length && top != tab) {
+                        tab = top;
+                        index = 0;
+                        scrollRow = 0;
+                        refilter();
+                    }
+                }
+            } else {
+                if (dy < 0 && index < COLS) {
+                    zone = Z_TOP;
+                    top = tab;
+                } else {
+                    int next = index + dx + dy * COLS;
+                    if (next >= 0 && next < shown.size() && (dx == 0 || next / COLS == index / COLS)) index = next;
+                }
+            }
+            invalidate();
+        }
+
+        private void activate() {
+            if (panel == P_RETRO) {
+                closePanel();
+                a.openStore();
+                return;
+            }
+            if (panel == P_ADD) {
+                if (!usb.isEmpty()) {
+                    a.copyFromUsb(new ArrayList<>(usb));
+                    message("Copiando " + usb.size() + (usb.size() == 1 ? " jogo do pendrive…" : " jogos do pendrive…"));
+                    usb = new ArrayList<>();
+                    invalidate();
+                }
+                return;
+            }
+            if (panel != P_NONE) return;
+            if (zone == Z_TOP) {
+                if (top == TABS.length) {
+                    address = a.startUpload();
+                    arrivals.clear();
+                    panel = P_ADD;
+                } else if (top == TABS.length + 1) {
+                    tested.clear();
+                    pressed.clear();
+                    panel = P_PAD;
+                } else if (!shown.isEmpty()) {
+                    zone = Z_GRID;
+                }
+                invalidate();
+                return;
+            }
+            if (index < shown.size()) a.play(shown.get(index));
+        }
+
+        private void closePanel() {
+            if (panel == P_ADD) a.stopUpload();
+            panel = P_NONE;
+            invalidate();
+        }
+
+        // Drawing
+
+        @Override protected void onDraw(Canvas c) {
+            k = getWidth() / 1920f;
+            c.drawColor(0xFF0F1115);
+            title.setTextSize(56 * k);
+            text.setTextSize(26 * k);
+            small.setTextSize(22 * k);
+            big.setTextSize(34 * k);
+            float m = 80 * k;
+
+            title.setColor(0xFFF1EFE8);
+            c.drawText("Jogos", m, 120 * k, title);
+            // Tabs and buttons
+            float x = m;
+            for (int i = 0; i < TABS.length + BUTTONS.length; i++) {
+                boolean isTab = i < TABS.length;
+                String label = isTab ? TABS[i] : BUTTONS[i - TABS.length];
+                if (i == TABS.length) x = getWidth() - m - buttonsWidth();
+                float w = text.measureText(label) + 44 * k;
+                r.set(x, 160 * k, x + w, 212 * k);
+                boolean focused = zone == Z_TOP && top == i && panel == P_NONE;
+                boolean selected = isTab && tab == i;
+                if (focused) {
+                    fill.setColor(0xFFF1EFE8);
+                    c.drawRoundRect(r, r.height() / 2, r.height() / 2, fill);
+                } else if (selected || !isTab) {
+                    fill.setColor(0x26FFFFFF);
+                    c.drawRoundRect(r, r.height() / 2, r.height() / 2, fill);
+                }
+                text.setColor(focused ? 0xFF1A1A19 : selected || !isTab ? 0xFFF1EFE8 : 0xFF9A9993);
+                c.drawText(label, x + 22 * k, 195 * k, text);
+                x += w + 18 * k;
+            }
+            drawGrid(c, m);
+            if (note != null) {
+                small.setColor(0xFF9FE1CB);
+                c.drawText(note, m, getHeight() - 50 * k, small);
+            }
+            if (panel == P_ADD) drawAdd(c);
+            else if (panel == P_PAD) drawPad(c);
+            else if (panel == P_RETRO) drawRetro(c);
+        }
+
+        private float buttonsWidth() {
+            float w = 0;
+            for (String b : BUTTONS) w += text.measureText(b) + 44 * k + 18 * k;
+            return w - 18 * k;
+        }
+
+        private void drawGrid(Canvas c, float m) {
+            float gap = 32 * k, cw = (getWidth() - 2 * m - (COLS - 1) * gap) / COLS, ch = cw * 4 / 3, rowH = ch + 80 * k;
+            float top0 = 260 * k;
+            int rows = Math.max(1, (int) ((getHeight() - top0 - 90 * k) / rowH));
+            int row = index / COLS;
+            if (row < scrollRow) scrollRow = row;
+            if (row >= scrollRow + rows) scrollRow = row - rows + 1;
+            if (shown.isEmpty()) {
+                text.setColor(0xFFB4B2A9);
+                String msg = !readable ? "Preparando o acesso aos jogos… se não mudar, abra de novo."
+                        : !scanned ? "Procurando jogos…"
+                        : tab == 2 ? "Os jogos que você abrir aparecem aqui."
+                        : tab == 3 ? "Segure OK num jogo para favoritar."
+                        : "Nenhum jogo de " + TABS[tab] + " ainda. Vá em Adicionar jogos.";
+                c.drawText(msg, m, top0 + 60 * k, text);
+                if (!usb.isEmpty()) {
+                    small.setColor(0xFF9FE1CB);
+                    c.drawText("Pendrive com " + usb.size() + " jogo(s) novo(s): abra Adicionar jogos para copiar.", m, top0 + 110 * k, small);
+                }
+                return;
+            }
+            Set<String> fav = a.favorites();
+            for (int i = scrollRow * COLS; i < shown.size() && i < (scrollRow + rows) * COLS; i++) {
+                Game g = shown.get(i);
+                int col = i % COLS, rr = i / COLS - scrollRow;
+                float x = m + col * (cw + gap), y = top0 + rr * rowH;
+                boolean focused = zone == Z_GRID && i == index && panel == P_NONE;
+                float grow = focused ? 10 * k : 0;
+                r.set(x - grow, y - grow, x + cw + grow, y + ch + grow);
+                Bitmap b = a.coverOf(g);
+                if (b != null) {
+                    c.save();
+                    android.graphics.Path clip = new android.graphics.Path();
+                    clip.addRoundRect(r, 14 * k, 14 * k, android.graphics.Path.Direction.CW);
+                    c.clipPath(clip);
+                    float sc = Math.max(r.width() / b.getWidth(), r.height() / b.getHeight());
+                    float dw = b.getWidth() * sc, dh = b.getHeight() * sc;
+                    RectF dst = new RectF(r.centerX() - dw / 2, r.centerY() - dh / 2, r.centerX() + dw / 2, r.centerY() + dh / 2);
+                    c.drawBitmap(b, null, dst, image);
+                    c.restore();
+                } else {
+                    fill.setColor(g.console.equals(SNES) ? 0xFF3C3489 : 0xFF085041);
+                    c.drawRoundRect(r, 14 * k, 14 * k, fill);
+                    small.setColor(0xFFF1EFE8);
+                    String t = TextUtils.ellipsize(g.name, small, r.width() - 24 * k, TextUtils.TruncateAt.END).toString();
+                    c.drawText(t, r.left + 12 * k, r.bottom - 18 * k, small);
+                }
+                if (focused) {
+                    stroke.setColor(0xFFF1EFE8);
+                    stroke.setStrokeWidth(4 * k);
+                    c.drawRoundRect(r, 14 * k, 14 * k, stroke);
+                }
+                if (fav.contains(g.file.getPath())) {
+                    fill.setColor(0xFFEF9F27);
+                    c.drawCircle(r.right - 22 * k, r.top + 22 * k, 9 * k, fill);
+                }
+                text.setColor(focused ? 0xFFF1EFE8 : 0xFFB4B2A9);
+                String t = TextUtils.ellipsize(g.name, text, cw, TextUtils.TruncateAt.END).toString();
+                c.drawText(t, x, y + ch + 44 * k, text);
+            }
+            if (zone == Z_GRID && index < shown.size() && note == null) {
+                Game g = shown.get(index);
+                small.setColor(0xFF9A9993);
+                c.drawText(g.console + "  ·  OK para jogar  ·  segure OK para favoritar", m, getHeight() - 50 * k, small);
+            }
+        }
+
+        private void panelBox(Canvas c, float w, float h) {
+            fill.setColor(0xB3000000);
+            c.drawRect(0, 0, getWidth(), getHeight(), fill);
+            r.set((getWidth() - w) / 2, (getHeight() - h) / 2, (getWidth() + w) / 2, (getHeight() + h) / 2);
+            fill.setColor(0xFF1B1E24);
+            c.drawRoundRect(r, 24 * k, 24 * k, fill);
+            stroke.setColor(0x33FFFFFF);
+            stroke.setStrokeWidth(2 * k);
+            c.drawRoundRect(r, 24 * k, 24 * k, stroke);
+        }
+
+        private void drawAdd(Canvas c) {
+            panelBox(c, 1300 * k, 760 * k);
+            float x = r.left + 60 * k, y = r.top + 90 * k, qrRight = r.right - 60 * k;
+            big.setColor(0xFFF1EFE8);
+            c.drawText("Adicionar jogos", x, y, big);
+            text.setColor(0xFFD3D1C7);
+            if (address == null) {
+                c.drawText("A TV não está numa rede Wi-Fi ou cabo: conecte e abra de novo.", x, y + 70 * k, text);
+            } else {
+                c.drawText("No celular ou PC, na mesma rede, abra:", x, y + 70 * k, text);
+                big.setColor(0xFF9FE1CB);
+                c.drawText(address, x, y + 130 * k, big);
+                small.setColor(0xFF9A9993);
+                c.drawText("Ou aponte a câmera para o código. Funciona enquanto esta tela estiver aberta.", x, y + 180 * k, small);
+                drawQr(c, address, qrRight - 300 * k, r.top + 60 * k, 300 * k);
+            }
+            float ly = y + 260 * k;
+            if (!usb.isEmpty()) {
+                fill.setColor(0xFFF1EFE8);
+                RectF b = new RectF(x, ly - 40 * k, x + 760 * k, ly + 20 * k);
+                c.drawRoundRect(b, 30 * k, 30 * k, fill);
+                text.setColor(0xFF1A1A19);
+                c.drawText("Pendrive: " + usb.size() + " jogo(s) novo(s) · OK para copiar", x + 24 * k, ly, text);
+                ly += 70 * k;
+            }
+            small.setColor(0xFFB4B2A9);
+            if (arrivals.isEmpty()) {
+                c.drawText("Os jogos que chegarem aparecem aqui, já separados por console.", x, ly + 20 * k, small);
+            }
+            for (String s : arrivals) {
+                ly += 44 * k;
+                c.drawText(s, x, ly, small);
+            }
+        }
+
+        private void drawQr(Canvas c, String s, float left, float top, float size) {
+            boolean[][] q = Qr.encode(s);
+            if (q == null) return;
+            int n = q.length;
+            float cell = size / (n + 2);
+            fill.setColor(0xFFFFFFFF);
+            c.drawRoundRect(left, top, left + size, top + size, 12 * k, 12 * k, fill);
+            fill.setColor(0xFF000000);
+            for (int y = 0; y < n; y++) {
+                for (int x = 0; x < n; x++) {
+                    if (q[y][x]) c.drawRect(left + (x + 1) * cell, top + (y + 1) * cell, left + (x + 2) * cell, top + (y + 2) * cell, fill);
+                }
+            }
+        }
+
+        private static final int[][] PAD_KEYS = {
+                {KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT},
+                {KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_BUTTON_B, KeyEvent.KEYCODE_BUTTON_X, KeyEvent.KEYCODE_BUTTON_Y},
+                {KeyEvent.KEYCODE_BUTTON_L1, KeyEvent.KEYCODE_BUTTON_R1, KeyEvent.KEYCODE_BUTTON_L2, KeyEvent.KEYCODE_BUTTON_R2},
+                {KeyEvent.KEYCODE_BUTTON_START, KeyEvent.KEYCODE_BUTTON_SELECT, KeyEvent.KEYCODE_BUTTON_THUMBL, KeyEvent.KEYCODE_BUTTON_THUMBR}};
+        private static final String[][] PAD_NAMES = {
+                {"Cima", "Baixo", "Esquerda", "Direita"},
+                {"Xis", "Bola", "Quadrado", "Triângulo"},
+                {"L1", "R1", "L2", "R2"},
+                {"Options", "Create", "L3", "R3"}};
+
+        private void drawPad(Canvas c) {
+            panelBox(c, 1400 * k, 820 * k);
+            float x = r.left + 60 * k, y = r.top + 90 * k;
+            big.setColor(0xFFF1EFE8);
+            c.drawText("Configurar controle", x, y, big);
+            small.setColor(0xFFB4B2A9);
+            String[] guide = {
+                    "1. Na TV: Configurações > Controles remotos e acessórios > Adicionar acessório.",
+                    "2. No controle de PS5: segure Create + PS até a luz piscar rápido.",
+                    "3. Escolha \"Wireless Controller\" na lista.",
+                    "4. Aqui: aperte cada botão do controle. Ele fica verde quando funciona.",
+                    "Se algum botão vier trocado: RetroArch > Configurações > Entrada > Controles."};
+            for (int i = 0; i < guide.length; i++) c.drawText(guide[i], x, y + (60 + 42 * i) * k, small);
+            String pad = null;
+            for (int id : InputDevice.getDeviceIds()) {
+                InputDevice d = InputDevice.getDevice(id);
+                if (d != null && (d.getSources() & InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD) {
+                    pad = d.getName();
+                    break;
+                }
+            }
+            text.setColor(pad != null ? 0xFF9FE1CB : 0xFFF09595);
+            c.drawText(pad != null ? "Conectado: " + pad : "Nenhum controle conectado ainda", x, y + 300 * k, text);
+            float gy = y + 360 * k, bw = 280 * k, bh = 56 * k, gap = 20 * k;
+            int done = 0;
+            for (int row = 0; row < PAD_KEYS.length; row++) {
+                for (int col = 0; col < 4; col++) {
+                    int code = PAD_KEYS[row][col];
+                    boolean down = pressed.contains(code), ok = tested.contains(code);
+                    if (ok) done++;
+                    RectF b = new RectF(x + col * (bw + gap), gy + row * (bh + gap), x + col * (bw + gap) + bw, gy + row * (bh + gap) + bh);
+                    fill.setColor(down ? 0xFF5DCAA5 : ok ? 0xFF1D9E75 : 0x26FFFFFF);
+                    c.drawRoundRect(b, bh / 2, bh / 2, fill);
+                    text.setColor(ok || down ? 0xFF04342C : 0xFFD3D1C7);
+                    c.drawText(PAD_NAMES[row][col], b.left + 24 * k, b.centerY() + 9 * k, text);
+                }
+            }
+            small.setColor(done == 16 ? 0xFF9FE1CB : 0xFF9A9993);
+            c.drawText(done == 16 ? "Tudo certo: o controle está pronto para jogar." : done + " de 16 testados  ·  Voltar no controle remoto fecha",
+                    x, r.bottom - 40 * k, small);
+        }
+
+        private void drawRetro(Canvas c) {
+            panelBox(c, 1200 * k, 520 * k);
+            float x = r.left + 60 * k, y = r.top + 90 * k;
+            big.setColor(0xFFF1EFE8);
+            c.drawText("Falta o RetroArch", x, y, big);
+            small.setColor(0xFFB4B2A9);
+            String[] lines = {
+                    "Os jogos abrem no RetroArch, um emulador grátis e de código aberto.",
+                    "1. OK abre a Play Store: instale o RetroArch.",
+                    "2. Abra o RetroArch uma vez: Atualizador online > Baixar núcleos.",
+                    "3. Baixe \"Nintendo - SNES (Snes9x)\" e \"Nintendo - Nintendo 64 (Mupen64Plus-Next)\".",
+                    "4. Volte aqui e abra de novo esta tela."};
+            for (int i = 0; i < lines.length; i++) c.drawText(lines[i], x, y + (70 + 48 * i) * k, small);
+        }
+    }
+}

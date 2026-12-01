@@ -63,6 +63,8 @@ final class HomeApps {
     static final int RECENTS = 8;
     /** A Home Assistant entity in the drawer (HomeAssistant): OK calls its service, nothing opens. */
     static final int HOME_ASSISTANT = 9;
+    /** RClean: the Games screen (GamesActivity), always last on the shelf. */
+    static final int GAMES = 10;
     /** Image size of each card (16:9; on screen it shows up to ~330 px wide). */
     static final int TILE_W = 384, TILE_H = 216;
 
@@ -242,7 +244,12 @@ final class HomeApps {
             }
             items.add(it);
         }
-        return Prefs.shelfRecent() ? Recent.order(c, items) : items;
+        List<Item> out = Prefs.shelfRecent() ? Recent.order(c, items) : items;
+        Item games = special(c, GAMES, "rclean-games", "Jogos", "gamepad");
+        games.color = 0xFF5DCAA5;
+        out = new ArrayList<>(out);
+        out.add(games);
+        return out;
     }
 
     private static String[] known(String pkg) {
@@ -720,6 +727,9 @@ final class HomeApps {
                 break;
             case SETTINGS:
                 intent = new Intent().setComponent(new ComponentName(a, SettingsActivity.class));
+                break;
+            case GAMES:
+                intent = new Intent().setComponent(new ComponentName(a, GamesActivity.class));
                 break;
             case ANDROID_SETTINGS:
                 intent = new Intent(Settings.ACTION_SETTINGS);
