@@ -246,7 +246,7 @@ final class HomeApps {
         }
         List<Item> out = Prefs.shelfRecent() ? Recent.order(c, items) : items;
         Item games = special(c, GAMES, "rclean-games", "Jogos", "gamepad");
-        games.color = 0xFF5DCAA5;
+        games.color = 0xFFEF9F27;   // the card's gold, for the background's light
         out = new ArrayList<>(out);
         out.add(games);
         return out;
@@ -691,7 +691,8 @@ final class HomeApps {
 
     private static Item special(Context c, int kind, String key, String label, String symbol) {
         Item it = shortcut(kind, key, label, symbol);
-        it.setTile(symbolTile(c, key, symbol));
+        Bitmap art = kind == GAMES ? android.graphics.BitmapFactory.decodeResource(c.getResources(), R.drawable.retro_games) : null;
+        it.setTile(art != null ? shrink(art, TILE_W, TILE_H) : symbolTile(c, key, symbol));
         return it;
     }
 
