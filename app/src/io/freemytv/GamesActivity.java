@@ -341,21 +341,20 @@ public final class GamesActivity extends Activity {
                 if (name == null) {
                     missing.createNewFile();
                 } else {
-                    URL url = new URL("https://raw.githubusercontent.com/libretro-thumbnails/" + repoOf(g.console)
-                            + "/master/Named_Boxarts/" + enc(name) + ".png");
-                    HttpURLConnection http = (HttpURLConnection) url.openConnection();
-                    http.setConnectTimeout(8000);
-                    http.setReadTimeout(10000);
-                    http.setInstanceFollowRedirects(false);
-                    if (http.getResponseCode() == 200) {
-                        byte[] data = NetPicture.readAll(http.getInputStream(), 4 << 20, System.currentTimeMillis() + 15_000);
+                    byte[] data = boxart(g.console, name + ".png");
+                    // Revisions ("(Rev 1)") are symbolic links in the repository: raw.githubusercontent.com sends the
+                    // link's text, the name of the picture it stands for, so that one is fetched instead.
+                    if (data != null && !isImage(data) && data.length < 512) {
+                        String target = new String(data, StandardCharsets.UTF_8).trim();
+                        if (target.endsWith(".png") && !target.contains("/")) data = boxart(g.console, target);
+                    }
+                    if (data != null && isImage(data)) {
                         try (OutputStream o = new FileOutputStream(cached)) {
                             o.write(data);
                         }
                     } else {
-                        AppLog.w("games: cover " + name + ": HTTP " + http.getResponseCode());
+                        AppLog.w("games: cover " + name + ": not a picture");
                     }
-                    http.disconnect();
                 }
             } catch (IOException | RuntimeException e) {
                 AppLog.w("games: cover " + base + ": " + e);
@@ -365,11 +364,33 @@ public final class GamesActivity extends Activity {
             BitmapFactory.Options o = new BitmapFactory.Options();
             o.inSampleSize = 2;
             Bitmap b = BitmapFactory.decodeFile(cached.getPath(), o);
+            if (b == null) cached.delete();   // a link's text kept by an earlier version: fetched again next time
             if (b != null) {
                 coverCache.put(g.file.getPath(), b);
                 ui.post(view::invalidate);
             }
         }
+    }
+
+    /** One file of the console's Named_Boxarts folder, or null when it isn't there. */
+    private static byte[] boxart(String console, String file) throws IOException {
+        URL url = new URL("https://raw.githubusercontent.com/libretro-thumbnails/" + repoOf(console)
+                + "/master/Named_Boxarts/" + enc(file));
+        HttpURLConnection http = (HttpURLConnection) url.openConnection();
+        http.setConnectTimeout(8000);
+        http.setReadTimeout(10000);
+        http.setInstanceFollowRedirects(false);
+        try {
+            if (http.getResponseCode() != 200) return null;
+            return NetPicture.readAll(http.getInputStream(), 4 << 20, System.currentTimeMillis() + 15_000);
+        } finally {
+            http.disconnect();
+        }
+    }
+
+    private static boolean isImage(byte[] d) {
+        return d.length > 8 && (d[0] == (byte) 0x89 && d[1] == 'P' && d[2] == 'N' && d[3] == 'G'
+                || d[0] == (byte) 0xFF && d[1] == (byte) 0xD8);
     }
 
     // The libretro-thumbnails repositories on GitHub: thumbnails.libretro.com answers 404 for every cover.
@@ -775,8 +796,11 @@ public final class GamesActivity extends Activity {
     static final class GamesView extends View {
         private static final int Z_TOP = 0, Z_GRID = 1;
         private static final String[] TABS = {SNES, N64, "Recentes", "Favoritos"};
-        private static final String[] BUTTONS = {"Adicionar jogos", "Controle"};
-        private static final int COLS = 6;
+        private static final String[] BUTTONS = {"Exibição", "Adicionar jogos", "Controle"};
+        // "Exibição": games per row, from small to extra large (cards in the box art's shape: most are landscape)
+        private static final int[] SIZES = {8, 6, 4, 3};
+        private static final float COVER = 1.38f;
+        private int cols = 4;
         private static final int P_NONE = 0, P_ADD = 1, P_PAD = 2, P_RETRO = 3;
 
         private final GamesActivity a;
@@ -805,6 +829,17 @@ public final class GamesActivity extends Activity {
             small.setTypeface(Ui.regular);
             big.setTypeface(Ui.semibold);
             stroke.setStyle(Paint.Style.STROKE);
+            cols = a.getSharedPreferences("games", Context.MODE_PRIVATE).getInt("cols", 4);
+        }
+
+        /** The next size of "Exibição", kept for next time; the focused game stays in view. */
+        private void nextSize() {
+            int i = 0;
+            while (i < SIZES.length && SIZES[i] != cols) i++;
+            cols = SIZES[(i + 1) % SIZES.length];
+            scrollRow = 0;
+            a.getSharedPreferences("games", Context.MODE_PRIVATE).edit().putInt("cols", cols).apply();
+            invalidate();
         }
 
         void setGames(List<Game> games, List<File> usb, boolean readable) {
@@ -936,12 +971,12 @@ public final class GamesActivity extends Activity {
                     }
                 }
             } else {
-                if (dy < 0 && index < COLS) {
+                if (dy < 0 && index < cols) {
                     zone = Z_TOP;
                     top = tab;
                 } else {
-                    int next = index + dx + dy * COLS;
-                    if (next >= 0 && next < shown.size() && (dx == 0 || next / COLS == index / COLS)) index = next;
+                    int next = index + dx + dy * cols;
+                    if (next >= 0 && next < shown.size() && (dx == 0 || next / cols == index / cols)) index = next;
                 }
             }
             invalidate();
@@ -965,10 +1000,13 @@ public final class GamesActivity extends Activity {
             if (panel != P_NONE) return;
             if (zone == Z_TOP) {
                 if (top == TABS.length) {
+                    nextSize();
+                    return;
+                } else if (top == TABS.length + 1) {
                     address = a.startUpload();
                     arrivals.clear();
                     panel = P_ADD;
-                } else if (top == TABS.length + 1) {
+                } else if (top == TABS.length + 2) {
                     tested.clear();
                     pressed.clear();
                     panel = P_PAD;
@@ -1038,10 +1076,12 @@ public final class GamesActivity extends Activity {
         }
 
         private void drawGrid(Canvas c, float m) {
-            float gap = 32 * k, cw = (getWidth() - 2 * m - (COLS - 1) * gap) / COLS, ch = cw * 4 / 3, rowH = ch + 80 * k;
+            boolean names = cols <= 6;
+            float gap = (cols >= 8 ? 22 : 32) * k, cw = (getWidth() - 2 * m - (cols - 1) * gap) / cols, ch = cw / COVER;
+            float rowH = ch + (names ? 80 : 30) * k;
             float top0 = 260 * k;
             int rows = Math.max(1, (int) ((getHeight() - top0 - 90 * k) / rowH));
-            int row = index / COLS;
+            int row = index / cols;
             if (row < scrollRow) scrollRow = row;
             if (row >= scrollRow + rows) scrollRow = row - rows + 1;
             if (shown.isEmpty()) {
@@ -1059,9 +1099,9 @@ public final class GamesActivity extends Activity {
                 return;
             }
             Set<String> fav = a.favorites();
-            for (int i = scrollRow * COLS; i < shown.size() && i < (scrollRow + rows) * COLS; i++) {
+            for (int i = scrollRow * cols; i < shown.size() && i < (scrollRow + rows) * cols; i++) {
                 Game g = shown.get(i);
-                int col = i % COLS, rr = i / COLS - scrollRow;
+                int col = i % cols, rr = i / cols - scrollRow;
                 float x = m + col * (cw + gap), y = top0 + rr * rowH;
                 boolean focused = zone == Z_GRID && i == index && panel == P_NONE;
                 float grow = focused ? 10 * k : 0;
@@ -1072,9 +1112,21 @@ public final class GamesActivity extends Activity {
                     android.graphics.Path clip = new android.graphics.Path();
                     clip.addRoundRect(r, 14 * k, 14 * k, android.graphics.Path.Direction.CW);
                     c.clipPath(clip);
+                    // The whole cover; where its shape differs from the card's, the cover itself, larger and dimmed
                     float sc = Math.max(r.width() / b.getWidth(), r.height() / b.getHeight());
                     float dw = b.getWidth() * sc, dh = b.getHeight() * sc;
                     RectF dst = new RectF(r.centerX() - dw / 2, r.centerY() - dh / 2, r.centerX() + dw / 2, r.centerY() + dh / 2);
+                    float fit = Math.min(r.width() / b.getWidth(), r.height() / b.getHeight());
+                    if (dw - b.getWidth() * fit > 2 || dh - b.getHeight() * fit > 2) {
+                        image.setAlpha(110);
+                        c.drawBitmap(b, null, dst, image);
+                        image.setAlpha(255);
+                        fill.setColor(0x80000000);
+                        c.drawRect(r, fill);
+                        dw = b.getWidth() * fit;
+                        dh = b.getHeight() * fit;
+                        dst.set(r.centerX() - dw / 2, r.centerY() - dh / 2, r.centerX() + dw / 2, r.centerY() + dh / 2);
+                    }
                     c.drawBitmap(b, null, dst, image);
                     c.restore();
                 } else {
@@ -1093,14 +1145,17 @@ public final class GamesActivity extends Activity {
                     fill.setColor(0xFFEF9F27);
                     c.drawCircle(r.right - 22 * k, r.top + 22 * k, 9 * k, fill);
                 }
-                text.setColor(focused ? 0xFFF1EFE8 : 0xFFB4B2A9);
-                String t = TextUtils.ellipsize(g.name, text, cw, TextUtils.TruncateAt.END).toString();
-                c.drawText(t, x, y + ch + 44 * k, text);
+                if (names) {
+                    text.setColor(focused ? 0xFFF1EFE8 : 0xFFB4B2A9);
+                    String t = TextUtils.ellipsize(g.name, text, cw, TextUtils.TruncateAt.END).toString();
+                    c.drawText(t, x, y + ch + 44 * k, text);
+                }
             }
             if (zone == Z_GRID && index < shown.size() && note == null) {
                 Game g = shown.get(index);
                 small.setColor(0xFF9A9993);
-                c.drawText(g.console + "  ·  OK para jogar  ·  segure OK para favoritar", m, getHeight() - 50 * k, small);
+                c.drawText((names ? "" : g.name + "  ·  ") + g.console + "  ·  OK para jogar  ·  segure OK para favoritar", m,
+                        getHeight() - 50 * k, small);
             }
         }
 
