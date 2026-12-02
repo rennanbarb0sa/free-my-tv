@@ -47,6 +47,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -65,7 +66,8 @@ import java.util.zip.ZipInputStream;
 public final class GamesActivity extends Activity {
     static final String SNES = "Super Nintendo", N64 = "Nintendo 64";
     private static final String[] SNES_EXT = {"sfc", "smc", "fig", "swc"}, N64_EXT = {"z64", "n64", "v64"};
-    private static final String[] RETROARCH = {"com.retroarch.aarch64", "com.retroarch", "com.retroarch.ra32"};
+    // Retroarch.com's builds first: the Play Store's (com.retroarch) can't read shared storage, so its games stay black.
+    private static final String[] RETROARCH = {"com.retroarch.ra32", "com.retroarch.aarch64", "com.retroarch"};
     private static final long MAX_GAME = 256L << 20;
 
     private final Handler ui = new Handler(Looper.getMainLooper());
@@ -117,7 +119,7 @@ public final class GamesActivity extends Activity {
      * through the TV's own ADB (as the rest of the app's changes), once.
      */
     private void prepare() {
-        if (!storageOk() || retroArch() != null && !retroArchGranted()) {
+        if (!storageOk() || retroArch() != null && !retroArchGranted(retroArch())) {
             try (Adb adb = Adb.connect(getApplicationContext(), 10_000, null)) {
                 adb.shell("appops set " + getPackageName() + " MANAGE_EXTERNAL_STORAGE allow; pm grant " + getPackageName()
                         + " android.permission.READ_EXTERNAL_STORAGE; pm grant " + getPackageName()
@@ -128,7 +130,9 @@ public final class GamesActivity extends Activity {
                             + " android.permission.READ_EXTERNAL_STORAGE; pm grant " + pkg
                             + " android.permission.WRITE_EXTERNAL_STORAGE");
                 }
-                getSharedPreferences("games", MODE_PRIVATE).edit().putBoolean("ra_granted", true).apply();
+                SharedPreferences.Editor e = getSharedPreferences("games", MODE_PRIVATE).edit();
+                for (String pkg : RETROARCH) if (installed(pkg)) e.putBoolean("ra_granted_" + pkg, true);
+                e.apply();
             } catch (IOException | RuntimeException e) {
                 AppLog.w("games: storage access: " + e);
             }
@@ -137,8 +141,8 @@ public final class GamesActivity extends Activity {
         scan();
     }
 
-    private boolean retroArchGranted() {
-        return getSharedPreferences("games", MODE_PRIVATE).getBoolean("ra_granted", false);
+    private boolean retroArchGranted(String pkg) {
+        return getSharedPreferences("games", MODE_PRIVATE).getBoolean("ra_granted_" + pkg, false);
     }
 
     private boolean installed(String pkg) {
@@ -329,27 +333,41 @@ public final class GamesActivity extends Activity {
         int dot = base.lastIndexOf('.');
         if (dot > 0) base = base.substring(0, dot);
         File cached = new File(dir, base + ".png");
-        File missing = new File(dir, base + ".none");
+        File missing = new File(dir, base + ".miss");
         if (!cached.exists() && !missing.exists()) {
             String system = g.console.equals(SNES) ? "Nintendo - Super Nintendo Entertainment System" : "Nintendo - Nintendo 64";
-            String safe = base.replaceAll("[&*/:`<>?\\\\|\"]", "_");
-            try {
-                URL url = new URL("https://thumbnails.libretro.com/" + enc(system) + "/Named_Boxarts/" + enc(safe) + ".png");
-                HttpURLConnection http = (HttpURLConnection) url.openConnection();
-                http.setConnectTimeout(8000);
-                http.setReadTimeout(10000);
-                http.setInstanceFollowRedirects(true);
-                if (http.getResponseCode() == 200) {
-                    byte[] data = NetPicture.readAll(http.getInputStream(), 4 << 20, System.currentTimeMillis() + 15_000);
-                    try (OutputStream o = new FileOutputStream(cached)) {
-                        o.write(data);
+            boolean answered = false;
+            for (String name : coverNames(base)) {
+                String safe = name.replaceAll("[&*/:`<>?\\\\|\"]", "_");
+                try {
+                    URL url = new URL("https://thumbnails.libretro.com/" + enc(system) + "/Named_Boxarts/" + enc(safe) + ".png");
+                    HttpURLConnection http = (HttpURLConnection) url.openConnection();
+                    http.setConnectTimeout(8000);
+                    http.setReadTimeout(10000);
+                    http.setInstanceFollowRedirects(true);
+                    int code = http.getResponseCode();
+                    if (code == 200) {
+                        byte[] data = NetPicture.readAll(http.getInputStream(), 4 << 20, System.currentTimeMillis() + 15_000);
+                        try (OutputStream o = new FileOutputStream(cached)) {
+                            o.write(data);
+                        }
+                        http.disconnect();
+                        break;
                     }
-                } else {
-                    missing.createNewFile();
+                    http.disconnect();
+                    if (code == 404) answered = true;
+                } catch (IOException | RuntimeException e) {
+                    AppLog.w("games: cover " + name + ": " + e);
+                    answered = false;
+                    break;
                 }
-                http.disconnect();
-            } catch (IOException | RuntimeException e) {
-                AppLog.w("games: cover " + base + ": " + e);
+            }
+            // Only a clear "not there" for every name is remembered; a network error tries again next time.
+            if (!cached.exists() && answered) {
+                try {
+                    missing.createNewFile();
+                } catch (IOException ignored) {
+                }
             }
         }
         if (cached.exists()) {
@@ -361,6 +379,31 @@ public final class GamesActivity extends Activity {
                 ui.post(view::invalidate);
             }
         }
+    }
+
+    /**
+     * The names libretro-thumbnails may use for a file: as it is, then in No-Intro's form ("Super Mario World (U) [!]"
+     * is "Super Mario World (USA)" there), then the bare title with the usual regions.
+     */
+    static List<String> coverNames(String base) {
+        LinkedHashSet<String> names = new LinkedHashSet<>();
+        names.add(base);
+        String region = null;
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("\\(([A-Za-z]{1,3})\\)").matcher(base);
+        while (m.find() && region == null) {
+            switch (m.group(1).toUpperCase(Locale.ROOT)) {
+                case "U": case "US": case "USA": region = "USA"; break;
+                case "E": case "EU": case "EUR": region = "Europe"; break;
+                case "J": case "JP": case "JAP": case "JPN": region = "Japan"; break;
+                case "UE": case "JU": case "JUE": case "W": region = "USA, Europe"; break;
+                case "B": case "BR": region = "Brazil"; break;
+                default: break;
+            }
+        }
+        String title = cleanName(base + ".x");
+        if (region != null) names.add(title + " (" + region + ")");
+        for (String r : new String[] {"USA", "World", "USA, Europe", "Europe", "Japan"}) names.add(title + " (" + r + ")");
+        return new ArrayList<>(names);
     }
 
     private static String enc(String s) {
@@ -387,12 +430,23 @@ public final class GamesActivity extends Activity {
                 .putExtra("CONFIGFILE", Environment.getExternalStorageDirectory() + "/Android/data/" + pkg + "/files/retroarch.cfg")
                 .putExtra("QUITFOCUS", "")
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-        try {
-            startActivity(i);
-            noteRecent(g);
-        } catch (ActivityNotFoundException | SecurityException e) {
-            view.message("Não consegui abrir o RetroArch: " + e.getMessage());
-        }
+        // RetroArch can't take a new game while it's still running from an earlier one (a black screen), so it's
+        // closed first through the TV's ADB; if that can't be reached, it opens anyway.
+        work.execute(() -> {
+            try (Adb adb = Adb.connect(getApplicationContext(), 5_000, null)) {
+                adb.shell("am force-stop " + pkg);
+            } catch (IOException | RuntimeException e) {
+                AppLog.w("games: stopping " + pkg + ": " + e);
+            }
+            ui.post(() -> {
+                try {
+                    startActivity(i);
+                    noteRecent(g);
+                } catch (ActivityNotFoundException | SecurityException e) {
+                    view.message("Não consegui abrir o RetroArch: " + e.getMessage());
+                }
+            });
+        });
     }
 
     void openStore() {
