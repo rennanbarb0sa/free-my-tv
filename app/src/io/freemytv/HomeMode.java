@@ -146,6 +146,8 @@ final class HomeMode {
         // HY300 projectors (Amlogic txhd2, Android 13): JmLauncher opens it from the Home button (JM_HOME); off only
         // once JM_HOME is ours
         HTC_HOME,                                                                     // the stock home (and an ad SDK)
+        // Toshiba (HVCL "SmartTV 4K FFM", 65C450NS, MediaTek mt5896, Google TV 12; RClean)
+        "com.vt.storemode", "com.vt.tv.mobiledeviceconnectiontips",                  // store demo, phone tips
     };
 
     /** The voice assistant, only with disable_assistant=true in config.properties (the mic button stops working). */
@@ -153,6 +155,16 @@ final class HomeMode {
 
     /** Never turned off, not even by mistake (picture, sound, inputs, remote, store). Checked before every disable. */
     private static final Set<String> PROTECTED = new HashSet<>(Arrays.asList(
+        // Toshiba (HVCL, MediaTek mt5896; RClean): TV service, inputs, tuners, Ginga, picture, AirPlay, DLNA, updates,
+        // setup, factory, EULA, DRM and their helpers
+        "com.vt.tvservice", "com.vt.tv.input", "com.vt.source.external", "com.vt.source.tuner", "com.vt.tv.tvcenter",
+        "com.vt.avmiddleware", "com.vt.tv.commonui", "com.vt.tv.videocolor", "com.vt.tv.smartsense",
+        "com.vt.tv.smartsense.ui", "com.vt.tv.smartservice", "com.vt.tv.evservice", "com.vt.tv.singlelisten",
+        "com.vt.tv.protector", "com.vt.tv.ota", "com.vt.tv.usbota", "com.vt.remoteupgrade", "com.vt.fte", "com.vt.eula",
+        "com.vt.factory", "com.factory.tv.at", "com.vt.edv.drmp", "com.vt.udpserver", "com.vt.tv.airplaykeycheck",
+        "com.vt.tv.dlna", "com.vt.tv.mediacenter", "com.vt.tv.customerlauncher", "com.vt.tv.aiot", "com.vt.hishow",
+        "com.mediatek.dtv.tvinput.isdbtuner", "com.mediatek.dtv.tvinput.framework.server", "com.mediatek.aowtis",
+        "com.mediatek.airplaydaemon", "com.mediatek.partner.airplay_sys", "com.mediatek.AirplayAPK", "tv.mopa.ginga",
         "com.tcl.ttvs", "com.tvos", "com.tcl.systemserver", "com.tcl.systemui.plugin", "com.tcl.tv", "com.tcl.tvinput",
         "com.tcl.hearaid", "com.dolby.android.audio.service", "com.tcl.globalkeyoverlay", "com.tcl.autopair",
         "com.tcl.UpdatePeripheral", "com.tcl.dashboard", "com.tcl.suspension", "com.tcl.providers.config",

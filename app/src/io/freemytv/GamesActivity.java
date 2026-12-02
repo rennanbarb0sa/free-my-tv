@@ -333,41 +333,32 @@ public final class GamesActivity extends Activity {
         int dot = base.lastIndexOf('.');
         if (dot > 0) base = base.substring(0, dot);
         File cached = new File(dir, base + ".png");
-        File missing = new File(dir, base + ".miss");
+        File missing = new File(dir, base + ".nomatch");
         if (!cached.exists() && !missing.exists()) {
-            String system = g.console.equals(SNES) ? "Nintendo - Super Nintendo Entertainment System" : "Nintendo - Nintendo 64";
-            boolean answered = false;
-            for (String name : coverNames(base)) {
-                String safe = name.replaceAll("[&*/:`<>?\\\\|\"]", "_");
-                try {
-                    URL url = new URL("https://thumbnails.libretro.com/" + enc(system) + "/Named_Boxarts/" + enc(safe) + ".png");
+            try {
+                List<String> names = boxarts(g.console);
+                String name = bestCover(base, names);
+                if (name == null) {
+                    missing.createNewFile();
+                } else {
+                    URL url = new URL("https://raw.githubusercontent.com/libretro-thumbnails/" + repoOf(g.console)
+                            + "/master/Named_Boxarts/" + enc(name) + ".png");
                     HttpURLConnection http = (HttpURLConnection) url.openConnection();
                     http.setConnectTimeout(8000);
                     http.setReadTimeout(10000);
-                    http.setInstanceFollowRedirects(true);
-                    int code = http.getResponseCode();
-                    if (code == 200) {
+                    http.setInstanceFollowRedirects(false);
+                    if (http.getResponseCode() == 200) {
                         byte[] data = NetPicture.readAll(http.getInputStream(), 4 << 20, System.currentTimeMillis() + 15_000);
                         try (OutputStream o = new FileOutputStream(cached)) {
                             o.write(data);
                         }
-                        http.disconnect();
-                        break;
+                    } else {
+                        AppLog.w("games: cover " + name + ": HTTP " + http.getResponseCode());
                     }
                     http.disconnect();
-                    if (code == 404) answered = true;
-                } catch (IOException | RuntimeException e) {
-                    AppLog.w("games: cover " + name + ": " + e);
-                    answered = false;
-                    break;
                 }
-            }
-            // Only a clear "not there" for every name is remembered; a network error tries again next time.
-            if (!cached.exists() && answered) {
-                try {
-                    missing.createNewFile();
-                } catch (IOException ignored) {
-                }
+            } catch (IOException | RuntimeException e) {
+                AppLog.w("games: cover " + base + ": " + e);
             }
         }
         if (cached.exists()) {
@@ -381,6 +372,175 @@ public final class GamesActivity extends Activity {
         }
     }
 
+    // The libretro-thumbnails repositories on GitHub: thumbnails.libretro.com answers 404 for every cover.
+    static String repoOf(String console) {
+        return console.equals(SNES) ? "Nintendo_-_Super_Nintendo_Entertainment_System" : "Nintendo_-_Nintendo_64";
+    }
+
+    private final Map<String, List<String>> boxartLists = new HashMap<>();
+
+    /**
+     * Every box art name of a console (without ".png"), from the repository's Named_Boxarts folder: two small GitHub
+     * calls, kept on disk for 30 days. Only the covers thread calls this.
+     */
+    private List<String> boxarts(String console) throws IOException {
+        List<String> names = boxartLists.get(console);
+        if (names != null) return names;
+        File file = new File(getCacheDir(), "covers/" + console + ".list");
+        boolean fresh = file.exists() && System.currentTimeMillis() - file.lastModified() < 30L * 86_400_000L;
+        if (!fresh) {
+            try {
+                String api = "https://api.github.com/repos/libretro-thumbnails/" + repoOf(console) + "/git/trees/";
+                org.json.JSONArray root = new org.json.JSONObject(getText(api + "master")).getJSONArray("tree");
+                String sha = null;
+                for (int i = 0; i < root.length(); i++) {
+                    org.json.JSONObject e = root.getJSONObject(i);
+                    if ("Named_Boxarts".equals(e.optString("path"))) sha = e.optString("sha");
+                }
+                if (sha == null) throw new IOException("no Named_Boxarts");
+                org.json.JSONArray tree = new org.json.JSONObject(getText(api + sha)).getJSONArray("tree");
+                StringBuilder out = new StringBuilder();
+                for (int i = 0; i < tree.length(); i++) {
+                    String p = tree.getJSONObject(i).optString("path");
+                    if (p.endsWith(".png")) out.append(p, 0, p.length() - 4).append('\n');
+                }
+                file.getParentFile().mkdirs();
+                try (OutputStream o = new FileOutputStream(file)) {
+                    o.write(out.toString().getBytes(StandardCharsets.UTF_8));
+                }
+            } catch (IOException | org.json.JSONException | RuntimeException e) {
+                AppLog.w("games: cover list " + console + ": " + e);
+                if (!file.exists()) throw new IOException("no cover list", e);
+            }
+        }
+        byte[] data;
+        try (InputStream in = new java.io.FileInputStream(file)) {
+            data = NetPicture.readAll(in, 8 << 20, System.currentTimeMillis() + 10_000);
+        }
+        names = new ArrayList<>();
+        for (String line : new String(data, StandardCharsets.UTF_8).split("\n")) if (!line.isEmpty()) names.add(line);
+        boxartLists.put(console, names);
+        return names;
+    }
+
+    private static String getText(String address) throws IOException {
+        HttpURLConnection http = (HttpURLConnection) new URL(address).openConnection();
+        http.setConnectTimeout(8000);
+        http.setReadTimeout(15000);
+        http.setInstanceFollowRedirects(false);
+        http.setRequestProperty("Accept", "application/vnd.github+json");
+        try {
+            if (http.getResponseCode() != 200) throw new IOException("HTTP " + http.getResponseCode());
+            return new String(NetPicture.readAll(http.getInputStream(), 8 << 20, System.currentTimeMillis() + 30_000),
+                    StandardCharsets.UTF_8);
+        } finally {
+            http.disconnect();
+        }
+    }
+
+    /**
+     * The box art for a file name: the exact name, its No-Intro form ((U) [!] → (USA)), then the closest title. A
+     * close title has every word of the file's (in any order), or the file is its initials ("DKC2"); the region the
+     * file names wins, then USA. Null when nothing is close (hacks and translations).
+     */
+    static String bestCover(String base, List<String> names) {
+        Set<String> all = new HashSet<>(names);
+        for (String n : coverNames(base)) if (all.contains(n)) return n;
+        String region = regionOf(base);
+        List<String> want = words(key(base));
+        if (want.isEmpty()) return null;
+        String fileKey = String.join("", want);
+        String best = null;
+        double bestScore = 0;
+        int bestRank = Integer.MAX_VALUE;
+        for (String n : names) {
+            String title = key(n);
+            List<String> has = words(title);
+            int dash = n.indexOf(" - ");
+            List<String> main = words(key(dash > 0 ? n.substring(0, dash) : n));
+            double score;
+            if (title.replace(" ", "").equals(fileKey)) {
+                score = 1;
+            } else if (has.containsAll(want)) {
+                Set<String> union = new HashSet<>(has);
+                union.addAll(want);
+                score = 0.9 * want.size() / union.size();
+                if (score < 0.4) continue;
+            } else if (fileKey.length() >= 2 && fileKey.equals(initials(main))) {
+                score = 0.8;
+            } else {
+                continue;
+            }
+            int rank = regionRank(n, region) * 100 + n.length() / 4;
+            if (score > bestScore + 1e-9 || Math.abs(score - bestScore) < 1e-9 && rank < bestRank) {
+                best = n;
+                bestScore = score;
+                bestRank = rank;
+            }
+        }
+        return best;
+    }
+
+    /** The title alone, for comparing: lower case, no (…) or […], "&" as "and", only letters and digits. */
+    static String key(String s) {
+        String t = s.toLowerCase(Locale.ROOT).replaceAll("\\([^)]*\\)|\\[[^]]*\\]", " ").replace("&", " and ")
+                .replace("'", "");
+        t = java.text.Normalizer.normalize(t, java.text.Normalizer.Form.NFD).replaceAll("\\p{M}", "");
+        return t.replaceAll("[^a-z0-9]+", " ").trim();
+    }
+
+    private static List<String> words(String key) {
+        List<String> out = new ArrayList<>();
+        for (String w : key.split(" ")) if (!w.isEmpty()) out.add(w);
+        return out;
+    }
+
+    /** "donkey kong country 2" → "dkc2". */
+    private static String initials(List<String> words) {
+        StringBuilder b = new StringBuilder();
+        for (String w : words) {
+            if (w.equals("the") || w.equals("of") || w.equals("and")) continue;
+            b.append(Character.isDigit(w.charAt(0)) ? w : w.substring(0, 1));
+        }
+        return b.toString();
+    }
+
+    /** Lower is better: the file's own region, then USA, World, Europe, Brazil, Japan; extras (Rev, Beta) last. */
+    private static int regionRank(String name, String region) {
+        int open = name.indexOf('('), close = open < 0 ? -1 : name.indexOf(')', open);
+        String r = close > open ? name.substring(open + 1, close) : "";
+        int rank;
+        if (region != null && r.equals(region)) rank = 0;
+        else if (r.equals("USA")) rank = 1;
+        else if (r.equals("World")) rank = 2;
+        else if (r.startsWith("USA")) rank = 3;
+        else if (r.startsWith("Europe")) rank = 4;
+        else if (r.equals("Brazil")) rank = 5;
+        else if (r.startsWith("Japan")) rank = 6;
+        else rank = 7;
+        String lower = name.toLowerCase(Locale.ROOT);
+        if (lower.contains("(beta") || lower.contains("(proto") || lower.contains("(demo") || lower.contains("(sample")
+                || lower.contains("(pirate") || lower.contains("(unl")) rank += 20;
+        return rank * 10 + Math.max(0, name.split("\\(").length - 2);
+    }
+
+    /** The region a file's name gives, in No-Intro's words, or null. */
+    static String regionOf(String base) {
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("\\(([^)]*)\\)").matcher(base);
+        while (m.find()) {
+            switch (m.group(1).trim().toUpperCase(Locale.ROOT)) {
+                case "U": case "US": case "USA": return "USA";
+                case "E": case "EU": case "EUR": case "EUROPE": return "Europe";
+                case "J": case "JP": case "JAP": case "JPN": case "JAPAN": return "Japan";
+                case "UE": case "JU": case "JUE": case "USA, EUROPE": return "USA, Europe";
+                case "W": case "WORLD": return "World";
+                case "B": case "BR": case "BRAZIL": return "Brazil";
+                default: break;
+            }
+        }
+        return null;
+    }
+
     /**
      * The names libretro-thumbnails may use for a file: as it is, then in No-Intro's form ("Super Mario World (U) [!]"
      * is "Super Mario World (USA)" there), then the bare title with the usual regions.
@@ -388,18 +548,7 @@ public final class GamesActivity extends Activity {
     static List<String> coverNames(String base) {
         LinkedHashSet<String> names = new LinkedHashSet<>();
         names.add(base);
-        String region = null;
-        java.util.regex.Matcher m = java.util.regex.Pattern.compile("\\(([A-Za-z]{1,3})\\)").matcher(base);
-        while (m.find() && region == null) {
-            switch (m.group(1).toUpperCase(Locale.ROOT)) {
-                case "U": case "US": case "USA": region = "USA"; break;
-                case "E": case "EU": case "EUR": region = "Europe"; break;
-                case "J": case "JP": case "JAP": case "JPN": region = "Japan"; break;
-                case "UE": case "JU": case "JUE": case "W": region = "USA, Europe"; break;
-                case "B": case "BR": region = "Brazil"; break;
-                default: break;
-            }
-        }
+        String region = regionOf(base);
         String title = cleanName(base + ".x");
         if (region != null) names.add(title + " (" + region + ")");
         for (String r : new String[] {"USA", "World", "USA, Europe", "Europe", "Japan"}) names.add(title + " (" + r + ")");
