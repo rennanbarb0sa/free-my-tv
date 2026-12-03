@@ -9,11 +9,19 @@ import android.view.accessibility.AccessibilityEvent;
  * system waits for it on every key (up to half a second), so it runs in a process of its own and does next to nothing.
  */
 public class RemoteKeyService extends AccessibilityService {
+    /** The package of the window in front, from the window changes this service already receives. */
+    private volatile String front = "";
+
     @Override protected boolean onKeyEvent(KeyEvent event) {
+        if (GameExit.onKey(this, event, front)) return false;   // RetroArch still gets the key
         return RemoteKeys.onKey(this, event);
     }
 
-    @Override public void onAccessibilityEvent(AccessibilityEvent event) {}
+    @Override public void onAccessibilityEvent(AccessibilityEvent event) {
+        if (event.getEventType() == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && event.getPackageName() != null) {
+            front = event.getPackageName().toString();
+        }
+    }
 
     @Override public void onInterrupt() {}
 }

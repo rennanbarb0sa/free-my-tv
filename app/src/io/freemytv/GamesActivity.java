@@ -586,18 +586,45 @@ public final class GamesActivity extends Activity {
 
     // MARK: - Playing
 
+    /**
+     * What RClean sets in RetroArch's config before each game (RetroArch is stopped then, so it can't write over it):
+     * the game's own save every 10 s, the exact point kept on leaving and picked up again, Create + Options (Select +
+     * Start, combo 4) to quit, L3 + R3 (combo 2) for the menu, and Escape as the exit key GameExit presses.
+     */
+    static final String[][] RETRO_CONFIG = {
+        {"autosave_interval", "10"},
+        {"savestate_auto_save", "true"},
+        {"savestate_auto_load", "true"},
+        {"input_quit_gamepad_combo", "4"},
+        {"input_menu_toggle_gamepad_combo", "2"},
+        {"quit_press_twice", "false"},
+        {"input_exit_emulator", "escape"},
+    };
+
+    static String retroConfig(String cfg) {
+        StringBuilder del = new StringBuilder(), add = new StringBuilder();
+        for (String[] kv : RETRO_CONFIG) {
+            del.append(del.length() == 0 ? "" : ";").append("/^").append(kv[0]).append(" = /d");
+            add.append(kv[0]).append(" = \\\"").append(kv[1]).append("\\\"\\n");
+        }
+        String q = "'" + cfg + "'";
+        return "mkdir -p \"$(dirname " + q + ")\" && touch " + q + " && sed -i '" + del + "' " + q
+                + " && printf \"" + add + "\" >> " + q;
+    }
+
     void play(Game g) {
         String pkg = retroArch();
         if (pkg == null) {
             view.showRetroArchMissing();
             return;
         }
+        String cfg = Environment.getExternalStorageDirectory() + "/Android/data/" + pkg + "/files/retroarch.cfg";
         String core = g.console.equals(SNES) ? "snes9x_libretro_android.so" : "mupen64plus_next_gles3_libretro_android.so";
         Intent i = new Intent(Intent.ACTION_MAIN)
                 .setComponent(new ComponentName(pkg, "com.retroarch.browser.retroactivity.RetroActivityFuture"))
                 .putExtra("ROM", g.file.getAbsolutePath())
                 .putExtra("LIBRETRO", "/data/data/" + pkg + "/cores/" + core)
-                .putExtra("CONFIGFILE", Environment.getExternalStorageDirectory() + "/Android/data/" + pkg + "/files/retroarch.cfg")
+                .putExtra("CONFIGFILE", cfg)
                 .putExtra("QUITFOCUS", "")
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         // RetroArch can't take a new game while it's still running from an earlier one (a black screen), so it's
@@ -605,6 +632,7 @@ public final class GamesActivity extends Activity {
         work.execute(() -> {
             try (Adb adb = Adb.connect(getApplicationContext(), 5_000, null)) {
                 adb.shell("am force-stop " + pkg);
+                adb.shell(retroConfig(cfg));
             } catch (IOException | RuntimeException e) {
                 AppLog.w("games: stopping " + pkg + ": " + e);
             }
@@ -961,14 +989,9 @@ public final class GamesActivity extends Activity {
                 if (dy > 0) {
                     if (!shown.isEmpty()) zone = Z_GRID;
                 } else if (dx != 0) {
+                    // The focus only moves: a tab is chosen with OK, so the list stays put on the way to the buttons
                     int n = TABS.length + BUTTONS.length;
                     top = Math.max(0, Math.min(n - 1, top + dx));
-                    if (top < TABS.length && top != tab) {
-                        tab = top;
-                        index = 0;
-                        scrollRow = 0;
-                        refilter();
-                    }
                 }
             } else {
                 if (dy < 0 && index < cols) {
@@ -1010,6 +1033,11 @@ public final class GamesActivity extends Activity {
                     tested.clear();
                     pressed.clear();
                     panel = P_PAD;
+                } else if (top != tab) {
+                    tab = top;
+                    index = 0;
+                    scrollRow = 0;
+                    refilter();
                 } else if (!shown.isEmpty()) {
                     zone = Z_GRID;
                 }
