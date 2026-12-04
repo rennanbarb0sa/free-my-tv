@@ -67,15 +67,50 @@ final class GameExit {
         return new java.io.File(c.getFilesDir(), "game-playing");
     }
 
-    /** GamesActivity opened a game (true), or Games or the home screen came back in front (false). */
-    static void playing(Context c, boolean on) {
+    /**
+     * GamesActivity opened a game (its path), or Games or the home screen came back in front (null): the mark holds
+     * the game and when it started, and its end adds the time played (at most 12 h, for a game left running) to
+     * playtime.properties ("t:" + path, ms in all; "l:" + path, when it last ended).
+     */
+    static synchronized void playing(Context c, String path) {
         java.io.File f = marker(c);
         try {
-            if (on) f.createNewFile();
-            else f.delete();
-        } catch (java.io.IOException e) {
+            if (path != null) {
+                try (java.io.OutputStream o = new java.io.FileOutputStream(f)) {
+                    o.write((System.currentTimeMillis() + "\n" + path).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                }
+                return;
+            }
+            if (!f.exists()) return;
+            String[] mark = new String(java.nio.file.Files.readAllBytes(f.toPath()),
+                    java.nio.charset.StandardCharsets.UTF_8).split("\n", 2);
+            f.delete();
+            if (mark.length < 2) return;
+            long now = System.currentTimeMillis(), played = Math.min(12 * 3_600_000L, Math.max(0, now - Long.parseLong(mark[0])));
+            java.util.Properties p = playtime(c);
+            long total = Long.parseLong(p.getProperty("t:" + mark[1], "0")) + played;
+            p.setProperty("t:" + mark[1], Long.toString(total));
+            p.setProperty("l:" + mark[1], Long.toString(now));
+            try (java.io.OutputStream o = new java.io.FileOutputStream(new java.io.File(c.getFilesDir(), "playtime.properties"))) {
+                p.store(o, null);
+            }
+        } catch (java.io.IOException | RuntimeException e) {
             AppLog.w("games: game mark: " + e);
         }
+    }
+
+    /** The time played per game (see playing). */
+    static java.util.Properties playtime(Context c) {
+        java.util.Properties p = new java.util.Properties();
+        java.io.File f = new java.io.File(c.getFilesDir(), "playtime.properties");
+        if (f.exists()) {
+            try (java.io.InputStream in = new java.io.FileInputStream(f)) {
+                p.load(in);
+            } catch (java.io.IOException | RuntimeException e) {
+                AppLog.w("games: playtime: " + e);
+            }
+        }
+        return p;
     }
 
     private static void cancel() {
@@ -84,7 +119,7 @@ final class GameExit {
     }
 
     private static void quit(Context c) {
-        playing(c, false);
+        playing(c, null);
         try (Adb adb = Adb.connect(c, 5_000, null)) {
             adb.shell("input keyevent 111");   // KEYCODE_ESCAPE: RetroArch's exit key (GamesActivity.RETRO_CONFIG)
             Thread.sleep(1500);
