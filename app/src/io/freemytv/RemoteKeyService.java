@@ -14,7 +14,16 @@ public class RemoteKeyService extends AccessibilityService {
 
     @Override protected boolean onKeyEvent(KeyEvent event) {
         if (GameExit.onKey(this, event, front)) return false;   // RetroArch still gets the key
+        // The colour keys stay with live TV, where the broadcast's interactive pages (Ginga) use them.
+        int k = event.getKeyCode();
+        if (k >= KeyEvent.KEYCODE_PROG_RED && k <= KeyEvent.KEYCODE_PROG_BLUE && liveTv(front)) return false;
         return RemoteKeys.onKey(this, event);
+    }
+
+    private static boolean liveTv(String pkg) {
+        if (pkg.equals("com.vt.tv.tvcenter") || pkg.equals("tv.mopa.ginga")) return true;
+        for (String live : HomeApps.LIVE_TV_APPS) if (live.equals(pkg)) return true;
+        return false;
     }
 
     @Override public void onAccessibilityEvent(AccessibilityEvent event) {

@@ -81,6 +81,11 @@ final class Prefs {
      */
     static final int KEY_HISENSE_PRIME = 295, KEY_HISENSE_YOUTUBE = KeyEvent.KEYCODE_BUTTON_3, KEY_HISENSE_DISNEY = 607,
             KEY_HISENSE_APPS = 284, KEY_HISENSE_SETTINGS = KeyEvent.KEYCODE_NOTIFICATION, KEY_HISENSE_PROFILE = 288;
+    /** RClean: the remote's colour keys (Toshiba's, Hisense's), free on the home screen and in most apps. */
+    static final int KEY_RED = KeyEvent.KEYCODE_PROG_RED, KEY_GREEN = KeyEvent.KEYCODE_PROG_GREEN,
+            KEY_YELLOW = KeyEvent.KEYCODE_PROG_YELLOW, KEY_BLUE = KeyEvent.KEYCODE_PROG_BLUE;
+    /** RClean: a button's value that opens the Games tab. */
+    static final String GAMES_TAB = HomeMode.PKG + "#games";
     /**
      * Philips' Google TV remote (RemoteKeys.PHILIPS_GTV), read on a 65OLED910 (#437): TP Vision's own numbers, as the
      * TV reports them (GLOBAL_FUNCTION 811, LOCAL_OTT1 816, NETFLIX 475, YOUTUBE 781, AMAZON_PRIME_VIDEO 788).
@@ -118,7 +123,7 @@ final class Prefs {
             : RemoteKeys.PHILIPS_GTV ? new int[] {KEY_PHILIPS_SETTINGS, KEY_PHILIPS_APPS, KEY_PHILIPS_GUIDE, KEY_PHILIPS_NETFLIX,
                     KEY_PHILIPS_YOUTUBE, KEY_PHILIPS_PRIME}
             : RemoteKeys.HISENSE ? new int[] {KEY_HISENSE_PRIME, KEY_HISENSE_YOUTUBE, KEY_HISENSE_DISNEY,
-                    KEY_HISENSE_APPS, KEY_HISENSE_SETTINGS, KEY_HISENSE_PROFILE}
+                    KEY_HISENSE_APPS, KEY_HISENSE_SETTINGS, KEY_HISENSE_PROFILE, KEY_RED, KEY_GREEN, KEY_YELLOW, KEY_BLUE}
             : RemoteKeys.SONY
             ? new int[] {KEY_SONY_CORE, KEY_SONY_NETFLIX, KEY_SONY_DISNEY, KEY_SONY_PRIME, KEY_SONY_YOUTUBE, KEY_SONY_CRUNCHYROLL,
                     KEY_SONY_PLAY, KEY_SONY_LIV, KEY_SONY_SETTINGS}
@@ -578,6 +583,7 @@ final class Prefs {
                 case KEY_HISENSE_DISNEY: return "com.disney.disneyplus";
                 case KEY_HISENSE_APPS: return ALL_APPS;
                 case KEY_HISENSE_SETTINGS: return "com.android.tv.settings";
+                case KEY_BLUE: return Config.GAMES ? GAMES_TAB : "";
                 default: return "";
             }
         }

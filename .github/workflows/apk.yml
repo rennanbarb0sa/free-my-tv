@@ -1,5 +1,6 @@
-# RClean TV: builds the APK on every push to main (or by hand, Actions > APK > Run workflow) with the settings in
-# rclean.properties, and puts it in the "rclean-latest" release, where friends can download RCleanTV.apk.
+# RClean TV: builds on every push to main (or by hand, Actions > APK > Run workflow) the owner's APK (RCleanTV.apk,
+# rclean.properties, with Games) and friends' (RCleanTV-amigos.apk, --generic, without Games), and puts both in a
+# numbered release (v1.<run>), the latest, which the TVs update from.
 #
 # Signing: with the secrets RCLEAN_KEYSTORE_B64 (the keystore file in base64) and RCLEAN_KEYSTORE_PASS, every build is
 # signed with the same key, so a new APK installs over the old one. Without them, each build gets a throwaway key and
@@ -33,8 +34,6 @@ jobs:
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$RUNNER_TEMP/sdk" \
             "build-tools;34.0.0" "platforms;android-34" > /dev/null
           echo "ANDROID_HOME=$RUNNER_TEMP/sdk" >> "$GITHUB_ENV"
-      - name: Settings
-        run: cp rclean.properties config.properties
       - name: Signing key
         env:
           KS_B64: ${{ secrets.RCLEAN_KEYSTORE_B64 }}
@@ -48,16 +47,32 @@ jobs:
           else
             echo "::warning::No RCLEAN_KEYSTORE_B64 secret: this APK has a throwaway key (uninstall the old one first)."
           fi
-      - name: Build
-        run: ./build.sh && mv FreeMyTV.apk RCleanTV.apk
+      - name: Version
+        # Each build is numbered, so a TV knows a newer release (Updates compares the tag with its versionName).
+        run: |
+          echo "RCLEAN_VERSION_CODE=$((100 + GITHUB_RUN_NUMBER))" >> "$GITHUB_ENV"
+          echo "RCLEAN_VERSION_NAME=1.$GITHUB_RUN_NUMBER" >> "$GITHUB_ENV"
+      - name: Build (the owner's, with Games, from rclean.properties)
+        run: cp rclean.properties config.properties && ./build.sh && mv FreeMyTV.apk RCleanTV.apk
+      - name: Build (friends', without Games, the city from the TV's time zone)
+        run: rm config.properties && ./build.sh --generic && mv FreeMyTV.apk RCleanTV-amigos.apk
+      - name: Check the key
+        run: |
+          for f in RCleanTV.apk RCleanTV-amigos.apk; do
+            "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --print-certs "$f" | grep -i "SHA-256 digest" || true
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: RCleanTV
-          path: RCleanTV.apk
+          path: RCleanTV*.apk
       - name: Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release delete rclean-latest --yes --cleanup-tag 2>/dev/null || true
-          gh release create rclean-latest RCleanTV.apk --title "RClean TV (mais recente)" --target "$GITHUB_SHA" \
-            --notes "APK gerado automaticamente a partir de ${GITHUB_SHA::7}. Instale na TV com: adb install -r RCleanTV.apk"
+          TAG="v$RCLEAN_VERSION_NAME"
+          gh release create "$TAG" RCleanTV.apk RCleanTV-amigos.apk --latest --title "RClean TV $RCLEAN_VERSION_NAME" \
+            --target "$GITHUB_SHA" --notes "Gerado de ${GITHUB_SHA::7}. RCleanTV.apk: com Jogos. RCleanTV-amigos.apk: sem Jogos."
+          # Only the newest release stays: the TVs read releases/latest.
+          gh release list --limit 100 --json tagName --jq '.[].tagName' | while read -r t; do
+            [ "$t" = "$TAG" ] || gh release delete "$t" --yes --cleanup-tag || true
+          done

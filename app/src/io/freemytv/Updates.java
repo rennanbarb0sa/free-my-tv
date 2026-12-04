@@ -47,8 +47,10 @@ final class Updates {
     // The only place the APK may come from: this repository's releases (github.com redirects to its download host).
     private static final String RELEASES = "https://github.com/rennanbarb0sa/free-my-tv/releases/download/";
     // The release key's certificate, as `apksigner verify --print-certs` shows it: only APKs signed with it come in.
-    private static final String RELEASE_CERT = "b85d4ff69cb42bfb1837ee0279506363954470b16402a4165f2f095886d19204";
-    private static final String ASSET = "FreeMyTV.apk";
+    // RClean: rclean.keystore's certificate (the GitHub secret RCLEAN_KEYSTORE_B64 signs every build with it).
+    private static final String RELEASE_CERT = "d952609755bbcb6229b023084723313c27a74218f89620c0ae8573001fe39c1d";
+    // RClean: each release carries the owner's build (with Games) and friends' (without): each TV takes its own.
+    private static final String ASSET = Config.GAMES ? "RCleanTV.apk" : "RCleanTV-amigos.apk";
     private static final long MAX_SIZE = 30L << 20;   // the APK is about 1.5 MB
     private static final long WEEK = 7 * 24 * 3600_000L;
     static final int JOB = 2900;
@@ -65,7 +67,7 @@ final class Updates {
 
     /** The APK from the releases: built with --generic and signed with the project's key, so it can take the next. */
     static boolean takesReleases(Context c) {
-        if (!Config.GENERIC) return false;
+        // RClean: both builds come from CI, signed with the RClean key: the owner's (rclean.properties) and friends' (--generic)
         if (releaseKey == null) {
             boolean is;
             try {

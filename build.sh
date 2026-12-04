@@ -62,6 +62,13 @@ ANIMATION=false; [ "$(prop hide_animation false)" = "true" ] && ANIMATION=true
 SAVER=true; [ "$(prop screensaver true)" = "false" ] && SAVER=false
 STREMIO=false; [ "$(prop open_in_stremio false)" = "true" ] && STREMIO=true
 NUVIO=false; [ "$(prop open_in_nuvio false)" = "true" ] && NUVIO=true
+# RClean: the Games tab (RetroArch) only in the owner's build (games=true in rclean.properties); friends' has none.
+GAMES=false; [ "$(prop games false)" = "true" ] && GAMES=true
+# RClean: CI numbers each build (versionCode, versionName), so a TV can tell a newer release from its own.
+VERSION_ARGS=()
+if [ -n "${RCLEAN_VERSION_CODE:-}" ]; then
+  VERSION_ARGS=(--version-code "$RCLEAN_VERSION_CODE" --version-name "${RCLEAN_VERSION_NAME:?}" --replace-version)
+fi
 
 # Servers on your own network (Immich, and the next feature that needs one) often answer in plain HTTP. One rule for
 # all of them: a server given as http:// must be on the local network, and only its host may skip HTTPS
@@ -141,6 +148,7 @@ final class Config {
     static final boolean GENERIC = $GENERIC;   // built with --generic, as the APK on GitHub's releases (Updates)
     static final boolean OPEN_IN_STREMIO = $STREMIO;
     static final boolean OPEN_IN_NUVIO = $NUVIO;
+    static final boolean GAMES = $GAMES;   // RClean: the Games tab, in the owner's build only
 }
 EOF
 
@@ -165,7 +173,7 @@ mkdir -p out/res/xml
 "$BT/aapt2" compile --dir out/res -o out/res-gen.zip
 # Fonts uncompressed: Android reads them straight from the APK.
 "$BT/aapt2" link -o out/base.apk -I "$AJ" --manifest app/AndroidManifest.xml --rename-manifest-package io.rclean.tv --java out/gen out/res.zip out/res-gen.zip \
-  --min-sdk-version 26 --target-sdk-version 33 -A app/assets -0 ttf
+  --min-sdk-version 26 --target-sdk-version 33 "${VERSION_ARGS[@]}" -A app/assets -0 ttf
 # Windows aapt2 packs assets with backslash separators ("assets/symbols\x.png") and Android
 # cannot find them: the home screen loses its icons and fonts. Rename the zip entries to "/".
 case "$(uname -s 2>/dev/null)" in

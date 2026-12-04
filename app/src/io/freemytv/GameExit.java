@@ -3,6 +3,8 @@ package io.freemytv;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.KeyEvent;
 
 /**
@@ -14,23 +16,33 @@ final class GameExit {
     private GameExit() {}
 
     private static final long HOLD_MS = 700;
-    private static long downAt;
-    private static boolean fired;
+    private static final Handler MAIN = new Handler(Looper.getMainLooper());
+    private static Runnable pending;
 
-    /** True when the key is Back in RetroArch (seen, never consumed). */
+    /**
+     * True when the key is Back in RetroArch (seen, never consumed). The key filter sees no repeats while a key is
+     * held (Android makes them after it), so a timer started on the press tells a hold from a tap.
+     */
     static boolean onKey(Context c, KeyEvent e, String front) {
         if (e.getKeyCode() != KeyEvent.KEYCODE_BACK || front == null || !front.startsWith("com.retroarch")) return false;
-        if (e.getAction() == KeyEvent.ACTION_DOWN) {
-            if (e.getRepeatCount() == 0) {
-                downAt = e.getEventTime();
-                fired = false;
-            } else if (!fired && e.getEventTime() - downAt >= HOLD_MS) {
-                fired = true;
-                Context app = c.getApplicationContext();
+        if (e.getAction() == KeyEvent.ACTION_DOWN && e.getRepeatCount() == 0) {
+            cancel();
+            Context app = c.getApplicationContext();
+            pending = () -> {
+                pending = null;
+                AppLog.w("games: Back held in " + front + ": leaving the game");
                 new Thread(() -> quit(app), "game-exit").start();
-            }
+            };
+            MAIN.postDelayed(pending, HOLD_MS);
+        } else if (e.getAction() == KeyEvent.ACTION_UP) {
+            cancel();
         }
         return true;
+    }
+
+    private static void cancel() {
+        if (pending != null) MAIN.removeCallbacks(pending);
+        pending = null;
     }
 
     private static void quit(Context c) {

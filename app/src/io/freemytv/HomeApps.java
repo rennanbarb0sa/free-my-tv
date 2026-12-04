@@ -245,6 +245,7 @@ final class HomeApps {
             items.add(it);
         }
         List<Item> out = Prefs.shelfRecent() ? Recent.order(c, items) : items;
+        if (!Config.GAMES) return out;   // friends' build has no Games
         Item games = special(c, GAMES, "rclean-games", "Jogos", "gamepad");
         games.color = 0xFFEF9F27;   // the card's gold, for the background's light
         out = new ArrayList<>(out);

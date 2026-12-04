@@ -372,6 +372,49 @@ public final class GamesActivity extends Activity {
         }
     }
 
+    /**
+     * Games for two players (or more) at once or taking turns, by title (as key() writes it, the part before " - "):
+     * the badge on their cards.
+     */
+    private static final Set<String> TWO_PLAYERS = new HashSet<>(Arrays.asList(
+        // Super Nintendo
+        "contra iii", "donkey kong country", "donkey kong country 2", "donkey kong country 3", "goof troop",
+        "super mario all stars super mario world", "super mario all stars", "super mario world", "super mario kart",
+        "street fighter ii", "street fighter ii turbo", "super street fighter ii", "mortal kombat", "mortal kombat ii",
+        "mortal kombat 3", "ultimate mortal kombat 3", "killer instinct", "nba jam", "nba jam tournament edition",
+        "teenage mutant ninja turtles iv", "final fight 2", "final fight 3", "secret of mana", "super bomberman",
+        "super bomberman 2", "super bomberman 3", "super bomberman 4", "super bomberman 5", "international superstar soccer",
+        "international superstar soccer deluxe", "top gear", "top gear 2", "top gear 3000", "sunset riders",
+        "zombies ate my neighbors", "kirby super star", "lost vikings", "battletoads double dragon", "knights of the round",
+        "king of dragons", "pocky rocky", "pocky rocky 2", "super double dragon", "rock n roll racing", "uniracers",
+        "tetris attack", "great circus mystery starring mickey minnie", "disneys magical quest 3 starring mickey donald",
+        "legend of the mystical ninja", "tiny toon adventures buster busts loose", "biker mice from mars",
+        "fifa soccer 96", "fifa 97", "fifa 98 road to world cup", "super tennis", "nhl 94", "power rangers",
+        // Nintendo 64
+        "mario kart 64", "super smash bros", "goldeneye 007", "perfect dark", "mario party", "mario party 2",
+        "mario party 3", "diddy kong racing", "star fox 64", "wave race 64", "1080 snowboarding", "f zero x",
+        "bomberman 64", "pokemon stadium", "pokemon stadium 2", "mario tennis", "mario golf", "wcw nwo revenge",
+        "wwf no mercy", "banjo tooie", "conkers bad fur day", "mortal kombat trilogy", "mortal kombat 4",
+        "international superstar soccer 64", "international superstar soccer 98", "nba jam 99", "rush 2",
+        "san francisco rush", "cruisn usa", "cruisn world", "star wars episode i racer", "beetle adventure racing",
+        "tony hawks pro skater", "tony hawks pro skater 2", "excitebike 64", "snowboard kids", "snowboard kids 2",
+        "turok 2", "quake ii", "rakuga kids", "smash bros"));
+
+    private static final Map<String, Boolean> twoPlayersOf = new HashMap<>();
+
+    static boolean twoPlayers(String name) {
+        Boolean known = twoPlayersOf.get(name);
+        if (known == null) twoPlayersOf.put(name, known = isTwoPlayers(name));
+        return known;
+    }
+
+    private static boolean isTwoPlayers(String name) {
+        int dash = name.indexOf(" - ");
+        String main = key(dash > 0 ? name.substring(0, dash) : name);
+        return TWO_PLAYERS.contains(main) || TWO_PLAYERS.contains(main.replaceFirst("^the ", ""))
+                || TWO_PLAYERS.contains(key(name));
+    }
+
     /** One file of the console's Named_Boxarts folder, or null when it isn't there. */
     private static byte[] boxart(String console, String file) throws IOException {
         URL url = new URL("https://raw.githubusercontent.com/libretro-thumbnails/" + repoOf(console)
@@ -1055,9 +1098,42 @@ public final class GamesActivity extends Activity {
 
         // Drawing
 
+        // The focused game's cover behind everything, blurred (a tiny copy drawn large) and darkened; it fades in.
+        private String bgFor;
+        private Bitmap bg, bgOld;
+        private long bgAt;
+
+        private void drawBackdrop(Canvas c) {
+            Game g = index < shown.size() ? shown.get(index) : null;
+            Bitmap cover = g == null ? null : a.coverOf(g);
+            String key = cover == null ? null : g.file.getPath();
+            if (key != null && !key.equals(bgFor)) {
+                bgOld = bg;
+                bg = Bitmap.createScaledBitmap(cover, 24, Math.max(1, 24 * cover.getHeight() / cover.getWidth()), true);
+                bgFor = key;
+                bgAt = android.os.SystemClock.uptimeMillis();
+            }
+            float t = Math.min(1f, (android.os.SystemClock.uptimeMillis() - bgAt) / 300f);
+            if (bgOld != null && t < 1) drawBlur(c, bgOld, 1 - t);
+            if (bg != null) drawBlur(c, bg, t);
+            if (t < 1) postInvalidateOnAnimation();
+            fill.setColor(0xB30F1115);
+            c.drawRect(0, 0, getWidth(), getHeight(), fill);
+        }
+
+        private void drawBlur(Canvas c, Bitmap b, float alpha) {
+            float sc = Math.max(getWidth() / (float) b.getWidth(), getHeight() / (float) b.getHeight()) * 1.15f;
+            float w = b.getWidth() * sc, h = b.getHeight() * sc;
+            r.set((getWidth() - w) / 2, (getHeight() - h) / 2, (getWidth() + w) / 2, (getHeight() + h) / 2);
+            image.setAlpha((int) (255 * alpha));
+            c.drawBitmap(b, null, r, image);
+            image.setAlpha(255);
+        }
+
         @Override protected void onDraw(Canvas c) {
             k = getWidth() / 1920f;
             c.drawColor(0xFF0F1115);
+            drawBackdrop(c);
             title.setTextSize(56 * k);
             text.setTextSize(26 * k);
             small.setTextSize(22 * k);
@@ -1168,6 +1244,14 @@ public final class GamesActivity extends Activity {
                     stroke.setColor(0xFFF1EFE8);
                     stroke.setStrokeWidth(4 * k);
                     c.drawRoundRect(r, 14 * k, 14 * k, stroke);
+                }
+                if (twoPlayers(g.name)) {
+                    float bh = 30 * k, bw = 58 * k;
+                    RectF badge = new RectF(r.left + 10 * k, r.top + 10 * k, r.left + 10 * k + bw, r.top + 10 * k + bh);
+                    fill.setColor(0xB8000000);
+                    c.drawRoundRect(badge, 8 * k, 8 * k, fill);
+                    small.setColor(0xFFFFFFFF);
+                    c.drawText("2P", badge.left + 12 * k, badge.bottom - 8 * k, small);
                 }
                 if (fav.contains(g.file.getPath())) {
                     fill.setColor(0xFFEF9F27);
