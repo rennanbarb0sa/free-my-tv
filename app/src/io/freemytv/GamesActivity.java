@@ -97,6 +97,7 @@ public final class GamesActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        GameExit.playing(this, false);
         work.execute(this::scan);
     }
 
@@ -682,6 +683,7 @@ public final class GamesActivity extends Activity {
             ui.post(() -> {
                 try {
                     startActivity(i);
+                    GameExit.playing(this, true);
                     noteRecent(g);
                 } catch (ActivityNotFoundException | SecurityException e) {
                     view.message("Não consegui abrir o RetroArch: " + e.getMessage());

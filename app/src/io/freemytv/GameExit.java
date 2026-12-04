@@ -24,7 +24,15 @@ final class GameExit {
      * held (Android makes them after it), so a timer started on the press tells a hold from a tap.
      */
     static boolean onKey(Context c, KeyEvent e, String front) {
-        if (e.getKeyCode() != KeyEvent.KEYCODE_BACK || front == null || !front.startsWith("com.retroarch")) return false;
+        if (e.getKeyCode() != KeyEvent.KEYCODE_BACK) return false;
+        // RetroArch's window changes don't always reach this service (seen on a Toshiba): the mark GamesActivity
+        // leaves when it opens a game, gone once Games or the home screen is back in front, says it too.
+        boolean retro = front != null && front.startsWith("com.retroarch");
+        boolean marked = marker(c).exists();
+        if (e.getAction() == KeyEvent.ACTION_DOWN && e.getRepeatCount() == 0) {
+            AppLog.w("games: Back down, front " + front + (marked ? ", a game was opened" : ""));
+        }
+        if (!retro && !marked) return false;
         if (e.getAction() == KeyEvent.ACTION_DOWN && e.getRepeatCount() == 0) {
             cancel();
             Context app = c.getApplicationContext();
@@ -40,12 +48,28 @@ final class GameExit {
         return true;
     }
 
+    private static java.io.File marker(Context c) {
+        return new java.io.File(c.getFilesDir(), "game-playing");
+    }
+
+    /** GamesActivity opened a game (true), or Games or the home screen came back in front (false). */
+    static void playing(Context c, boolean on) {
+        java.io.File f = marker(c);
+        try {
+            if (on) f.createNewFile();
+            else f.delete();
+        } catch (java.io.IOException e) {
+            AppLog.w("games: game mark: " + e);
+        }
+    }
+
     private static void cancel() {
         if (pending != null) MAIN.removeCallbacks(pending);
         pending = null;
     }
 
     private static void quit(Context c) {
+        playing(c, false);
         try (Adb adb = Adb.connect(c, 5_000, null)) {
             adb.shell("input keyevent 111");   // KEYCODE_ESCAPE: RetroArch's exit key (GamesActivity.RETRO_CONFIG)
             Thread.sleep(1500);
