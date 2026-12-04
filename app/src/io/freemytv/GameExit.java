@@ -8,14 +8,15 @@ import android.os.Looper;
 import android.view.KeyEvent;
 
 /**
- * Holding Back in a game (RetroArch in front) closes it and comes back to the Games screen. RetroArch is asked to quit
+ * Pressing Back twice quickly (or holding it, where the remote says so) in a game closes it and comes back to Games. RetroArch is asked to quit
  * the way its own exit key does (Escape, through the TV's ADB), so it writes the game's save and its state first; a
  * short Back still reaches RetroArch, which opens its menu. Only keys from a real remote: injected ones skip the filter.
  */
 final class GameExit {
     private GameExit() {}
 
-    private static final long HOLD_MS = 700;
+    private static final long HOLD_MS = 700, DOUBLE_MS = 500;
+    private static long lastDown;
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static Runnable pending;
 
@@ -33,19 +34,33 @@ final class GameExit {
             AppLog.w("games: Back down, front " + front + (marked ? ", a game was opened" : ""));
         }
         if (!retro && !marked) return false;
+        long now = e.getEventTime();
         if (e.getAction() == KeyEvent.ACTION_DOWN && e.getRepeatCount() == 0) {
             cancel();
             Context app = c.getApplicationContext();
+            // Two quick presses leave the game. Some remotes (Toshiba's and Hisense's SmartRC) send Back's release
+            // with its press however long it's held, so a hold can't be told from a tap there.
+            if (now - lastDown < DOUBLE_MS) {
+                lastDown = 0;
+                leave(app, front, "Back pressed twice");
+                return true;
+            }
+            lastDown = now;
             pending = () -> {
                 pending = null;
-                AppLog.w("games: Back held in " + front + ": leaving the game");
-                new Thread(() -> quit(app), "game-exit").start();
+                leave(app, front, "Back held");
             };
             MAIN.postDelayed(pending, HOLD_MS);
         } else if (e.getAction() == KeyEvent.ACTION_UP) {
+            AppLog.w("games: Back up after " + (now - e.getDownTime()) + " ms");
             cancel();
         }
         return true;
+    }
+
+    private static void leave(Context app, String front, String why) {
+        AppLog.w("games: " + why + " in " + front + ": leaving the game");
+        new Thread(() -> quit(app), "game-exit").start();
     }
 
     private static java.io.File marker(Context c) {
