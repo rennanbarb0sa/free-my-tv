@@ -633,7 +633,7 @@ public final class GamesActivity extends Activity {
     /**
      * What RClean sets in RetroArch's config before each game (RetroArch is stopped then, so it can't write over it):
      * the game's own save every 10 s, the exact point kept on leaving and picked up again, Create + Options (Select +
-     * Start, combo 4) to quit, L3 + R3 (combo 2) for the menu, and Escape as the exit key GameExit presses.
+     * Start, combo 4) to quit, L3 + R3 (combo 2) for the menu, Escape as the exit key GameExit presses, and fewer notices.
      */
     static final String[][] RETRO_CONFIG = {
         {"autosave_interval", "10"},
@@ -643,6 +643,10 @@ public final class GamesActivity extends Activity {
         {"input_menu_toggle_gamepad_combo", "2"},
         {"quit_press_twice", "false"},
         {"input_exit_emulator", "escape"},
+        // No "controller not configured" notices (the TV's remote and Android's virtual one always have none) and no
+        // card with the game's name and core when it opens; "state loaded" still shows.
+        {"notification_show_autoconfig", "false"},
+        {"menu_show_load_content_animation", "false"},
     };
 
     static String retroConfig(String cfg) {
