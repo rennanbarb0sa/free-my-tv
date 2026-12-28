@@ -749,12 +749,12 @@ public final class GamesActivity extends Activity {
     };
 
     /**
-     * Nintendo 64 (Mupen64Plus-Next) at three times the console's resolution and without the effects that cost the most, with
+     * Nintendo 64 (Mupen64Plus-Next) at twice the console's resolution and without the effects that cost the most, with
      * frames repeated when the TV can't keep up: Super Mario 64 runs smoothly on a 32-bit TV CPU that way.
      */
     static final String[][] N64_OPTIONS = {
         {"mupen64plus-cpucore", "dynamic_recompiler"},
-        {"mupen64plus-43screensize", "960x720"},   // three times the console's: 60 fps on the Toshiba at 640x480
+        {"mupen64plus-43screensize", "640x480"},   // twice the console's: 60 fps on the Toshiba (960x720 was slow)
         {"mupen64plus-aspect", "4:3"},
         {"mupen64plus-EnableFBEmulation", "False"},
         {"mupen64plus-EnableCopyColorToRDRAM", "Off"},
