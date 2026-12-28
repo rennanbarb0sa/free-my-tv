@@ -749,12 +749,12 @@ public final class GamesActivity extends Activity {
     };
 
     /**
-     * Nintendo 64 (Mupen64Plus-Next) at twice the console's resolution and without the effects that cost the most, with
+     * Nintendo 64 (Mupen64Plus-Next) at three times the console's resolution and without the effects that cost the most, with
      * frames repeated when the TV can't keep up: Super Mario 64 runs smoothly on a 32-bit TV CPU that way.
      */
     static final String[][] N64_OPTIONS = {
         {"mupen64plus-cpucore", "dynamic_recompiler"},
-        {"mupen64plus-43screensize", "640x480"},   // twice the console's: smooth on the Toshiba, less jagged
+        {"mupen64plus-43screensize", "960x720"},   // three times the console's: 60 fps on the Toshiba at 640x480
         {"mupen64plus-aspect", "4:3"},
         {"mupen64plus-EnableFBEmulation", "False"},
         {"mupen64plus-EnableCopyColorToRDRAM", "Off"},
@@ -765,6 +765,13 @@ public final class GamesActivity extends Activity {
         {"mupen64plus-txFilterMode", "None"},
         {"mupen64plus-ThreadedRenderer", "True"},
         {"mupen64plus-FrameDuping", "True"},
+    };
+
+    static final String[][] LOOK_ONCE = {
+        {"video_smooth", "true"},
+        {"menu_widget_scale_auto", "false"},
+        {"menu_widget_scale_factor", "0.500000"},
+        {"video_font_size", "16.000000"},
     };
 
     /** The left stick moves like the cross on consoles that had none (both players); RetroArch's core names. */
@@ -787,6 +794,10 @@ public final class GamesActivity extends Activity {
         String once = dir + "/rclean-fps-once";
         all.append(" && { [ -f '").append(once).append("' ] || { ").append(writeConfig(cfg, new String[][] {{"fps_show", "true"}}))
                 .append(" && touch '").append(once).append("'; }; }");
+        // Smoothed picture (bilinear) and notices at half size (a 4K TV makes them large), set once too
+        String look = dir + "/rclean-look-once";
+        all.append(" && { [ -f '").append(look).append("' ] || { ").append(writeConfig(cfg, LOOK_ONCE))
+                .append(" && touch '").append(look).append("'; }; }");
         // The answer says whether it took: RetroArch's own file holds the quit combo afterwards
         return all.append(" && grep -c '^input_quit_gamepad_combo = \"4\"' '").append(cfg).append("'").toString();
     }
