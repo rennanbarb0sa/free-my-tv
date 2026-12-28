@@ -749,12 +749,12 @@ public final class GamesActivity extends Activity {
     };
 
     /**
-     * Nintendo 64 (Mupen64Plus-Next) at the console's own resolution and without the effects that cost the most, with
-     * frames repeated when the TV can't keep up: Super Mario 64 runs on a 32-bit TV CPU that way.
+     * Nintendo 64 (Mupen64Plus-Next) at twice the console's resolution and without the effects that cost the most, with
+     * frames repeated when the TV can't keep up: Super Mario 64 runs smoothly on a 32-bit TV CPU that way.
      */
     static final String[][] N64_OPTIONS = {
         {"mupen64plus-cpucore", "dynamic_recompiler"},
-        {"mupen64plus-43screensize", "320x240"},
+        {"mupen64plus-43screensize", "640x480"},   // twice the console's: smooth on the Toshiba, less jagged
         {"mupen64plus-aspect", "4:3"},
         {"mupen64plus-EnableFBEmulation", "False"},
         {"mupen64plus-EnableCopyColorToRDRAM", "Off"},
@@ -783,6 +783,10 @@ public final class GamesActivity extends Activity {
         main[RETRO_CONFIG.length + 1] = new String[] {"input_remapping_directory", remaps};
         StringBuilder all = new StringBuilder(writeConfig(cfg, main)).append(" && ").append(writeConfig(options, N64_OPTIONS));
         for (String core : DPAD_CORES) all.append(" && ").append(writeConfig(remaps + "/" + core + "/" + core + ".rmp", DPAD_REMAP));
+        // The frame counter goes on once (its own mark file), so turning it off in RetroArch's menu stays off
+        String once = dir + "/rclean-fps-once";
+        all.append(" && { [ -f '").append(once).append("' ] || { ").append(writeConfig(cfg, new String[][] {{"fps_show", "true"}}))
+                .append(" && touch '").append(once).append("'; }; }");
         // The answer says whether it took: RetroArch's own file holds the quit combo afterwards
         return all.append(" && grep -c '^input_quit_gamepad_combo = \"4\"' '").append(cfg).append("'").toString();
     }
