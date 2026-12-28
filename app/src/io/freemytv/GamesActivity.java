@@ -64,41 +64,9 @@ import java.util.zip.ZipInputStream;
  * (:games), so nothing here can take the home screen down. Texts are in Portuguese only (this fork is for Brazil).
  */
 public final class GamesActivity extends Activity {
-    static final String SNES = "Super Nintendo", N64 = "Nintendo 64", MD = "Mega Drive", GB = "Game Boy",
-            GBA = "Game Boy Advance", PS1 = "PlayStation";
-    /**
-     * Each console: its folder (and tab), its files' extensions, the RetroArch core that runs them and its
-     * libretro-thumbnails repositories. Super Nintendo and Nintendo 64 always have a tab, the rest once they hold a
-     * game. A .bin is a Mega Drive game, or a PlayStation disc's data (16 MB and up, next to its .cue).
-     */
-    static final String[][] CONSOLES = {
-        {SNES, "sfc smc fig swc", "snes9x_libretro_android.so", "Nintendo_-_Super_Nintendo_Entertainment_System"},
-        {N64, "z64 n64 v64", "mupen64plus_next_gles3_libretro_android.so", "Nintendo_-_Nintendo_64"},
-        {MD, "md gen smd bin", "genesis_plus_gx_libretro_android.so", "Sega_-_Mega_Drive_-_Genesis"},
-        {GB, "gb gbc", "gambatte_libretro_android.so", "Nintendo_-_Game_Boy Nintendo_-_Game_Boy_Color"},
-        {GBA, "gba", "mgba_libretro_android.so", "Nintendo_-_Game_Boy_Advance"},
-        {PS1, "cue chd pbp m3u", "pcsx_rearmed_libretro_android.so", "Sony_-_PlayStation"},
-    };
-    private static final long PS1_BIN = 16L << 20;
 
-    static String[] consoleRow(String name) {
-        for (String[] c : CONSOLES) if (c[0].equals(name)) return c;
-        return null;
-    }
 
-    private static String ext(String name) {
-        String n = name.toLowerCase(Locale.ROOT);
-        int dot = n.lastIndexOf('.');
-        return dot < 0 ? "" : n.substring(dot + 1);
-    }
 
-    /** Whether a file in a console's folder is one of its games (a PlayStation .bin is a disc's data). */
-    static boolean isGame(String console, String name) {
-        String[] row = consoleRow(console);
-        String e = ext(name);
-        if (row == null || e.isEmpty() || console.equals(PS1) && e.equals("bin")) return false;
-        return (" " + row[1] + " ").contains(" " + e + " ");
-    }
     // Retroarch.com's builds first: the Play Store's (com.retroarch) can't read shared storage, so its games stay black.
     private static final String[] RETROARCH = {"com.retroarch.ra32", "com.retroarch.aarch64", "com.retroarch"};
     private static final long MAX_GAME = 1L << 30;   // a PlayStation disc's .bin is up to 700 MB
@@ -171,7 +139,7 @@ public final class GamesActivity extends Activity {
                 AppLog.w("games: storage access: " + e);
             }
         }
-        for (String[] c : CONSOLES) new File(root(), c[0]).mkdirs();
+        for (String[] c : Consoles.CONSOLES) new File(root(), c[0]).mkdirs();
         scan();
     }
 
@@ -203,16 +171,16 @@ public final class GamesActivity extends Activity {
         final List<Game> games = new ArrayList<>();
         boolean readable = storageOk();
         if (readable) {
-            for (String[] row : CONSOLES) {
+            for (String[] row : Consoles.CONSOLES) {
                 String c = row[0];
                 File[] files = new File(root(), c).listFiles();
                 if (files == null) continue;
                 for (File f : files) {
-                    if (!f.isFile() || f.getName().startsWith(".") || !isGame(c, f.getName())) continue;
+                    if (!f.isFile() || f.getName().startsWith(".") || !Consoles.isGame(c, f.getName())) continue;
                     Game g = new Game();
                     g.console = c;
                     g.file = f;
-                    g.name = cleanName(f.getName());
+                    g.name = Consoles.cleanName(f.getName());
                     games.add(g);
                 }
             }
@@ -235,7 +203,7 @@ public final class GamesActivity extends Activity {
         }
         List<File> fresh = new ArrayList<>();
         for (File f : out) {
-            String c = console(f.getName(), f.length());
+            String c = Consoles.console(f.getName(), f.length());
             if (c != null && new File(new File(root(), c), f.getName()).exists()) continue;
             fresh.add(f);
         }
@@ -250,38 +218,14 @@ public final class GamesActivity extends Activity {
                 if (!f.getName().startsWith(".")) walk(f, depth + 1, out);
             } else {
                 String n = f.getName().toLowerCase(Locale.ROOT);
-                if (console(n) != null || n.endsWith(".zip")) out.add(f);
+                if (Consoles.console(n) != null || n.endsWith(".zip")) out.add(f);
             }
         }
     }
 
-    /** The console a file belongs to, by its extension; null if it's not a game (or a .zip, read inside). */
-    static String console(String name) {
-        return console(name, -1);
-    }
 
-    /** The same, knowing its size (-1 when it isn't known): a large .bin is a PlayStation disc's data. */
-    static String console(String name, long size) {
-        String e = ext(name);
-        if (e.isEmpty()) return null;
-        if (e.equals("bin")) return size >= PS1_BIN ? PS1 : MD;
-        for (String[] c : CONSOLES) if ((" " + c[1] + " ").contains(" " + e + " ")) return c[0];
-        return null;
-    }
 
-    private static boolean isPicture(String name) {
-        String e = ext(name);
-        return e.equals("png") || e.equals("jpg") || e.equals("jpeg");
-    }
 
-    /** "Super_Mario World (USA) [!].sfc" → "Super Mario World". */
-    static String cleanName(String file) {
-        String n = file;
-        int dot = n.lastIndexOf('.');
-        if (dot > 0) n = n.substring(0, dot);
-        n = n.replaceAll("\\([^)]*\\)|\\[[^]]*\\]", "").replace('_', ' ').replaceAll("\\s+", " ").trim();
-        return n.isEmpty() ? file : n;
-    }
 
     /** Where a game file coming in goes; returns what happened, for the page and the screen. */
     String organize(String name, InputStream in, long size) throws IOException {
@@ -293,15 +237,15 @@ public final class GamesActivity extends Activity {
                 ZipEntry e;
                 while ((e = zip.getNextEntry()) != null) {
                     String inner = new File(e.getName()).getName();
-                    if (e.isDirectory() || console(inner) == null) continue;
+                    if (e.isDirectory() || Consoles.console(inner) == null) continue;
                     result = place(inner, zip, -1);
                     break;
                 }
             }
             return result;
         }
-        if (isPicture(name)) return placeCover(name, in, size);
-        if (console(name, size) == null) {
+        if (Consoles.isPicture(name)) return placeCover(name, in, size);
+        if (Consoles.console(name, size) == null) {
             drain(in, size);
             return "Não é jogo: recusado";
         }
@@ -311,19 +255,19 @@ public final class GamesActivity extends Activity {
     /** A picture named as a game (its file name without the extension): that game's own cover, kept beside it. */
     private String placeCover(String name, InputStream in, long size) throws IOException {
         String base = name.substring(0, name.lastIndexOf('.'));
-        for (String[] row : CONSOLES) {
+        for (String[] row : Consoles.CONSOLES) {
             File[] files = new File(root(), row[0]).listFiles();
             if (files == null) continue;
             for (File f : files) {
                 String fn = f.getName();
                 int dot = fn.lastIndexOf('.');
-                if (dot <= 0 || !fn.substring(0, dot).equals(base) || !isGame(row[0], fn)) continue;
+                if (dot <= 0 || !fn.substring(0, dot).equals(base) || !Consoles.isGame(row[0], fn)) continue;
                 if (size < 0 || size > 8L << 20) {
                     drain(in, size);
                     return "Imagem grande demais (até 8 MB)";
                 }
                 for (String e : new String[] {"png", "jpg", "jpeg"}) new File(f.getParentFile(), base + "." + e).delete();
-                File out = new File(f.getParentFile(), base + "." + ext(name));
+                File out = new File(f.getParentFile(), base + "." + Consoles.ext(name));
                 try (OutputStream o = new FileOutputStream(out)) {
                     byte[] buf = new byte[64 * 1024];
                     long n = 0;
@@ -335,7 +279,7 @@ public final class GamesActivity extends Activity {
                 }
                 coverCache.remove(f.getPath());
                 work.execute(this::scan);
-                return "Capa de " + cleanName(fn);
+                return "Capa de " + Consoles.cleanName(fn);
             }
         }
         drain(in, size);
@@ -343,7 +287,7 @@ public final class GamesActivity extends Activity {
     }
 
     private String place(String name, InputStream in, long size) throws IOException {
-        String c = console(name, size);
+        String c = Consoles.console(name, size);
         File dir = new File(root(), c);
         dir.mkdirs();
         File out = new File(dir, new File(name).getName());
@@ -386,7 +330,7 @@ public final class GamesActivity extends Activity {
             for (File f : files) {
                 try (InputStream in = new FileInputStream(f)) {
                     String r = organize(f.getName(), in, f.length());
-                    if (consoleRow(r) != null) ok++;
+                    if (Consoles.consoleRow(r) != null) ok++;
                 } catch (IOException | RuntimeException e) {
                     AppLog.w("games: usb copy " + f.getName() + ": " + e);
                 }
@@ -399,11 +343,29 @@ public final class GamesActivity extends Activity {
 
     // MARK: - Covers (libretro-thumbnails, by the file's No-Intro name)
 
-    private final Map<String, Bitmap> coverCache = Collections.synchronizedMap(new HashMap<>());
+    // At most 24 MB of covers in memory (about 50 at the card's size); the rest are read again from the disk cache
+    private final android.util.LruCache<String, Bitmap> coverCache = new android.util.LruCache<String, Bitmap>(24 << 20) {
+        @Override protected int sizeOf(String key, Bitmap b) {
+            return b.getAllocationByteCount();
+        }
+    };
 
+    private final Set<String> coversWanted = Collections.newSetFromMap(new java.util.concurrent.ConcurrentHashMap<>());
+
+    /** The cover in memory, or null while it's read again (from the disk cache, once it was pushed out of memory). */
     Bitmap coverOf(Game g) {
-        return coverCache.get(g.file.getPath());
+        Bitmap b = coverCache.get(g.file.getPath());
+        if (b == null && hadCover.contains(g.file.getPath()) && coversWanted.add(g.file.getPath())) {
+            covers.execute(() -> {
+                cover(g);
+                coversWanted.remove(g.file.getPath());
+            });
+        }
+        return b;
     }
+
+    // Games that had a cover in memory: only those are read again once pushed out (the others have none)
+    private final Set<String> hadCover = Collections.newSetFromMap(new java.util.concurrent.ConcurrentHashMap<>());
 
     private void cover(Game g) {
         File dir = new File(getCacheDir(), "covers/" + g.console);
@@ -420,6 +382,7 @@ public final class GamesActivity extends Activity {
             Bitmap b = BitmapFactory.decodeFile(own.getPath(), o);
             if (b != null) {
                 coverCache.put(g.file.getPath(), b);
+                hadCover.add(g.file.getPath());
                 ui.post(view::invalidate);
                 return;
             }
@@ -429,9 +392,9 @@ public final class GamesActivity extends Activity {
         if (!cached.exists() && !missing.exists()) {
             try {
                 String repo = null, name = null, chosen = prefs().getString("cover:" + g.file.getPath(), null);
-                for (String r : consoleRow(g.console)[3].split(" ")) {
+                for (String r : Consoles.consoleRow(g.console)[3].split(" ")) {
                     List<String> names = boxarts(r);
-                    name = chosen != null && names.contains(chosen) ? chosen : bestCover(base, names);
+                    name = chosen != null && names.contains(chosen) ? chosen : CoverMatch.bestCover(base, names);
                     if (name != null) {
                         repo = r;
                         break;
@@ -466,54 +429,15 @@ public final class GamesActivity extends Activity {
             if (b == null) cached.delete();   // a link's text kept by an earlier version: fetched again next time
             if (b != null) {
                 coverCache.put(g.file.getPath(), b);
+                hadCover.add(g.file.getPath());
                 ui.post(view::invalidate);
             }
         }
     }
 
-    /**
-     * Games for two players (or more) at once or taking turns, by title (as key() writes it, the part before " - "):
-     * the badge on their cards.
-     */
-    private static final Set<String> TWO_PLAYERS = new HashSet<>(Arrays.asList(
-        // Super Nintendo
-        "contra iii", "donkey kong country", "donkey kong country 2", "donkey kong country 3", "goof troop",
-        "super mario all stars super mario world", "super mario all stars", "super mario world", "super mario kart",
-        "street fighter ii", "street fighter ii turbo", "super street fighter ii", "mortal kombat", "mortal kombat ii",
-        "mortal kombat 3", "ultimate mortal kombat 3", "killer instinct", "nba jam", "nba jam tournament edition",
-        "teenage mutant ninja turtles iv", "final fight 2", "final fight 3", "secret of mana", "super bomberman",
-        "super bomberman 2", "super bomberman 3", "super bomberman 4", "super bomberman 5", "international superstar soccer",
-        "international superstar soccer deluxe", "top gear", "top gear 2", "top gear 3000", "sunset riders",
-        "zombies ate my neighbors", "kirby super star", "lost vikings", "battletoads double dragon", "knights of the round",
-        "king of dragons", "pocky rocky", "pocky rocky 2", "super double dragon", "rock n roll racing", "uniracers",
-        "tetris attack", "great circus mystery starring mickey minnie", "disneys magical quest 3 starring mickey donald",
-        "legend of the mystical ninja", "tiny toon adventures buster busts loose", "biker mice from mars",
-        "fifa soccer 96", "fifa 97", "fifa 98 road to world cup", "super tennis", "nhl 94", "power rangers",
-        // Nintendo 64
-        "mario kart 64", "super smash bros", "goldeneye 007", "perfect dark", "mario party", "mario party 2",
-        "mario party 3", "diddy kong racing", "star fox 64", "wave race 64", "1080 snowboarding", "f zero x",
-        "bomberman 64", "pokemon stadium", "pokemon stadium 2", "mario tennis", "mario golf", "wcw nwo revenge",
-        "wwf no mercy", "banjo tooie", "conkers bad fur day", "mortal kombat trilogy", "mortal kombat 4",
-        "international superstar soccer 64", "international superstar soccer 98", "nba jam 99", "rush 2",
-        "san francisco rush", "cruisn usa", "cruisn world", "star wars episode i racer", "beetle adventure racing",
-        "tony hawks pro skater", "tony hawks pro skater 2", "excitebike 64", "snowboard kids", "snowboard kids 2",
-        "turok 2", "quake ii", "rakuga kids", "smash bros", "super bomber man", "super bomber man 2",
-        "super bomber man 3", "super bomber man 4", "super bomber man 5"));
 
-    private static final Map<String, Boolean> twoPlayersOf = new HashMap<>();
 
-    static boolean twoPlayers(String name) {
-        Boolean known = twoPlayersOf.get(name);
-        if (known == null) twoPlayersOf.put(name, known = isTwoPlayers(name));
-        return known;
-    }
 
-    private static boolean isTwoPlayers(String name) {
-        int dash = name.indexOf(" - ");
-        String main = key(dash > 0 ? name.substring(0, dash) : name);
-        return TWO_PLAYERS.contains(main) || TWO_PLAYERS.contains(main.replaceFirst("^the ", ""))
-                || TWO_PLAYERS.contains(key(name));
-    }
 
     /** One file of the console's Named_Boxarts folder, or null when it isn't there. */
     private static byte[] boxart(String repo, String file) throws IOException {
@@ -598,122 +522,12 @@ public final class GamesActivity extends Activity {
         }
     }
 
-    /**
-     * The box art for a file name: the exact name, its No-Intro form ((U) [!] → (USA)), then the closest title. A
-     * close title has every word of the file's (in any order), or the file is its initials ("DKC2"); the region the
-     * file names wins, then USA. Null when nothing is close (hacks and translations).
-     */
-    static String bestCover(String base, List<String> names) {
-        Set<String> all = new HashSet<>(names);
-        for (String n : coverNames(base)) if (all.contains(n)) return n;
-        String region = regionOf(base);
-        List<String> want = words(key(base));
-        if (want.isEmpty()) return null;
-        String fileKey = String.join("", want);
-        String best = null;
-        double bestScore = 0;
-        int bestRank = Integer.MAX_VALUE;
-        for (String n : names) {
-            String title = key(n);
-            List<String> has = words(title);
-            int dash = n.indexOf(" - ");
-            List<String> main = words(key(dash > 0 ? n.substring(0, dash) : n));
-            double score;
-            if (title.replace(" ", "").equals(fileKey)) {
-                score = 1;
-            } else if (has.containsAll(want)) {
-                Set<String> union = new HashSet<>(has);
-                union.addAll(want);
-                score = 0.9 * want.size() / union.size();
-                if (score < 0.4) continue;
-            } else if (fileKey.length() >= 2 && fileKey.equals(initials(main))) {
-                score = 0.8;
-            } else {
-                continue;
-            }
-            int rank = regionRank(n, region) * 100 + n.length() / 4;
-            if (score > bestScore + 1e-9 || Math.abs(score - bestScore) < 1e-9 && rank < bestRank) {
-                best = n;
-                bestScore = score;
-                bestRank = rank;
-            }
-        }
-        return best;
-    }
 
-    /** The title alone, for comparing: lower case, no (…) or […], "&" as "and", only letters and digits. */
-    static String key(String s) {
-        String t = s.toLowerCase(Locale.ROOT).replaceAll("\\([^)]*\\)|\\[[^]]*\\]", " ").replace("&", " and ")
-                .replace("'", "");
-        t = java.text.Normalizer.normalize(t, java.text.Normalizer.Form.NFD).replaceAll("\\p{M}", "");
-        return t.replaceAll("[^a-z0-9]+", " ").trim();
-    }
 
-    private static List<String> words(String key) {
-        List<String> out = new ArrayList<>();
-        for (String w : key.split(" ")) if (!w.isEmpty()) out.add(w);
-        return out;
-    }
 
-    /** "donkey kong country 2" → "dkc2". */
-    private static String initials(List<String> words) {
-        StringBuilder b = new StringBuilder();
-        for (String w : words) {
-            if (w.equals("the") || w.equals("of") || w.equals("and")) continue;
-            b.append(Character.isDigit(w.charAt(0)) ? w : w.substring(0, 1));
-        }
-        return b.toString();
-    }
 
-    /** Lower is better: the file's own region, then USA, World, Europe, Brazil, Japan; extras (Rev, Beta) last. */
-    private static int regionRank(String name, String region) {
-        int open = name.indexOf('('), close = open < 0 ? -1 : name.indexOf(')', open);
-        String r = close > open ? name.substring(open + 1, close) : "";
-        int rank;
-        if (region != null && r.equals(region)) rank = 0;
-        else if (r.equals("USA")) rank = 1;
-        else if (r.equals("World")) rank = 2;
-        else if (r.startsWith("USA")) rank = 3;
-        else if (r.startsWith("Europe")) rank = 4;
-        else if (r.equals("Brazil")) rank = 5;
-        else if (r.startsWith("Japan")) rank = 6;
-        else rank = 7;
-        String lower = name.toLowerCase(Locale.ROOT);
-        if (lower.contains("(beta") || lower.contains("(proto") || lower.contains("(demo") || lower.contains("(sample")
-                || lower.contains("(pirate") || lower.contains("(unl")) rank += 20;
-        return rank * 10 + Math.max(0, name.split("\\(").length - 2);
-    }
 
-    /** The region a file's name gives, in No-Intro's words, or null. */
-    static String regionOf(String base) {
-        java.util.regex.Matcher m = java.util.regex.Pattern.compile("\\(([^)]*)\\)").matcher(base);
-        while (m.find()) {
-            switch (m.group(1).trim().toUpperCase(Locale.ROOT)) {
-                case "U": case "US": case "USA": return "USA";
-                case "E": case "EU": case "EUR": case "EUROPE": return "Europe";
-                case "J": case "JP": case "JAP": case "JPN": case "JAPAN": return "Japan";
-                case "UE": case "JU": case "JUE": case "USA, EUROPE": return "USA, Europe";
-                case "W": case "WORLD": return "World";
-                case "B": case "BR": case "BRAZIL": return "Brazil";
-                default: break;
-            }
-        }
-        return null;
-    }
 
-    /**
-     * The names libretro-thumbnails may use for a file: as it is, then in No-Intro's form ("Super Mario World (U) [!]"
-     * is "Super Mario World (USA)" there), then the bare title with the usual regions.
-     */
-    static List<String> coverNames(String base) {
-        LinkedHashSet<String> names = new LinkedHashSet<>();
-        names.add(base);
-        String region = regionOf(base);
-        String title = cleanName(base + ".x");
-        if (region != null) names.add(title + " (" + region + ")");
-        for (String r : new String[] {"USA", "World", "USA, Europe", "Europe", "Japan"}) names.add(title + " (" + r + ")");
-        return new ArrayList<>(names);
-    }
 
     private static String enc(String s) {
         try {
@@ -725,94 +539,11 @@ public final class GamesActivity extends Activity {
 
     // MARK: - Playing
 
-    /**
-     * What RClean sets in RetroArch's config before each game (RetroArch is stopped then, so it can't write over it):
-     * the game's own save every 10 s, the exact point kept on leaving and picked up again, Create + Options (Select +
-     * Start, combo 4) to quit, L3 + R3 (combo 2) for the menu, Escape as the exit key GameExit presses, and fewer notices.
-     */
-    static final String[][] RETRO_CONFIG = {
-        {"autosave_interval", "10"},
-        {"savestate_auto_save", "true"},
-        {"savestate_auto_load", "true"},
-        {"input_quit_gamepad_combo", "4"},
-        {"input_menu_toggle_gamepad_combo", "2"},
-        {"quit_press_twice", "false"},
-        {"input_exit_emulator", "escape"},
-        // No "controller not configured" notices (the TV's remote and Android's virtual one always have none) and no
-        // card with the game's name and core when it opens; "state loaded" still shows.
-        {"notification_show_autoconfig", "false"},
-        {"menu_show_load_content_animation", "false"},
-        // Video work on its own thread (the TV's 32-bit CPU), core options in one file of RClean's, remaps beside it
-        {"video_threaded", "true"},
-        {"global_core_options", "true"},
-        {"auto_remaps_enable", "true"},
-    };
 
-    /**
-     * Nintendo 64 (Mupen64Plus-Next) at twice the console's resolution and without the effects that cost the most, with
-     * frames repeated when the TV can't keep up: Super Mario 64 runs smoothly on a 32-bit TV CPU that way.
-     */
-    static final String[][] N64_OPTIONS = {
-        {"mupen64plus-cpucore", "dynamic_recompiler"},
-        {"mupen64plus-43screensize", "640x480"},   // twice the console's: 60 fps on the Toshiba (960x720 was slow)
-        {"mupen64plus-aspect", "4:3"},
-        {"mupen64plus-EnableFBEmulation", "False"},
-        {"mupen64plus-EnableCopyColorToRDRAM", "Off"},
-        {"mupen64plus-EnableCopyDepthToRDRAM", "Off"},
-        {"mupen64plus-EnableLODEmulation", "False"},
-        {"mupen64plus-EnableHWLighting", "False"},
-        {"mupen64plus-MultiSampling", "0"},
-        {"mupen64plus-txFilterMode", "None"},
-        {"mupen64plus-ThreadedRenderer", "True"},
-        {"mupen64plus-FrameDuping", "True"},
-    };
 
-    static final String[][] LOOK_ONCE = {
-        {"video_smooth", "true"},
-        {"menu_widget_scale_auto", "false"},
-        {"menu_widget_scale_factor", "0.500000"},
-        {"video_font_size", "16.000000"},
-    };
 
-    /** The left stick moves like the cross on consoles that had none (both players); RetroArch's core names. */
-    static final String[] DPAD_CORES = {"Snes9x", "Genesis Plus GX", "Gambatte", "mGBA"};
-    static final String[][] DPAD_REMAP = {
-        {"input_player1_analog_dpad_mode", "1"},
-        {"input_player2_analog_dpad_mode", "1"},
-    };
 
-    /** The shell commands that set all of it, under RetroArch's files folder (cfg is its retroarch.cfg). */
-    static String retroSetup(String cfg) {
-        String dir = cfg.substring(0, cfg.lastIndexOf('/'));
-        String options = dir + "/rclean-core-options.cfg", remaps = dir + "/remaps";
-        String[][] main = Arrays.copyOf(RETRO_CONFIG, RETRO_CONFIG.length + 2);
-        main[RETRO_CONFIG.length] = new String[] {"core_options_path", options};
-        main[RETRO_CONFIG.length + 1] = new String[] {"input_remapping_directory", remaps};
-        StringBuilder all = new StringBuilder(writeConfig(cfg, main)).append(" && ").append(writeConfig(options, N64_OPTIONS));
-        for (String core : DPAD_CORES) all.append(" && ").append(writeConfig(remaps + "/" + core + "/" + core + ".rmp", DPAD_REMAP));
-        // The frame counter goes on once (its own mark file), so turning it off in RetroArch's menu stays off
-        String once = dir + "/rclean-fps-once";
-        all.append(" && { [ -f '").append(once).append("' ] || { ").append(writeConfig(cfg, new String[][] {{"fps_show", "true"}}))
-                .append(" && touch '").append(once).append("'; }; }");
-        // Smoothed picture (bilinear) and notices at half size (a 4K TV makes them large), set once too
-        String look = dir + "/rclean-look-once";
-        all.append(" && { [ -f '").append(look).append("' ] || { ").append(writeConfig(cfg, LOOK_ONCE))
-                .append(" && touch '").append(look).append("'; }; }");
-        // The answer says whether it took: RetroArch's own file holds the quit combo afterwards
-        return all.append(" && grep -c '^input_quit_gamepad_combo = \"4\"' '").append(cfg).append("'").toString();
-    }
 
-    /** Sets these keys in a RetroArch config file (made if missing), keeping every other line. */
-    static String writeConfig(String cfg, String[][] keys) {
-        StringBuilder del = new StringBuilder(), add = new StringBuilder();
-        for (String[] kv : keys) {
-            del.append(del.length() == 0 ? "" : ";").append("/^").append(kv[0]).append(" = /d");
-            add.append(kv[0]).append(" = \\\"").append(kv[1]).append("\\\"\\n");
-        }
-        String q = "'" + cfg + "'";
-        return "mkdir -p \"$(dirname " + q + ")\" && touch " + q + " && sed -i '" + del + "' " + q
-                + " && printf \"" + add + "\" >> " + q;
-    }
 
     void play(Game g) {
         String pkg = retroArch();
@@ -821,7 +552,7 @@ public final class GamesActivity extends Activity {
             return;
         }
         String cfg = Environment.getExternalStorageDirectory() + "/Android/data/" + pkg + "/files/retroarch.cfg";
-        String core = consoleRow(g.console)[2];
+        String core = Consoles.consoleRow(g.console)[2];
         Intent i = new Intent(Intent.ACTION_MAIN)
                 .setComponent(new ComponentName(pkg, "com.retroarch.browser.retroactivity.RetroActivityFuture"))
                 .putExtra("ROM", g.file.getAbsolutePath())
@@ -835,7 +566,7 @@ public final class GamesActivity extends Activity {
             String problem = null;
             try (Adb adb = Adb.connect(getApplicationContext(), 5_000, null)) {
                 adb.shell("am force-stop " + pkg);
-                if (!adb.shell(retroSetup(cfg)).trim().equals("1")) problem = "o arquivo de ajustes não aceitou as mudanças";
+                if (!adb.shell(RetroSetup.retroSetup(cfg)).trim().equals("1")) problem = "o arquivo de ajustes não aceitou as mudanças";
             } catch (IOException | RuntimeException e) {
                 AppLog.w("games: setting up " + pkg + ": " + e);
                 problem = "sem acesso ao ADB da TV";
@@ -910,7 +641,7 @@ public final class GamesActivity extends Activity {
             List<File> gone = new ArrayList<>();
             gone.add(f);
             String name = f.getName(), base = name.substring(0, Math.max(0, name.lastIndexOf('.')));
-            if (ext(name).equals("cue")) {
+            if (Consoles.ext(name).equals("cue")) {
                 try {
                     for (String line : new String(java.nio.file.Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8).split("\n")) {
                         int q = line.indexOf('"'), q2 = line.lastIndexOf('"');
@@ -943,14 +674,14 @@ public final class GamesActivity extends Activity {
         covers.execute(() -> {
             try {
                 String base = g.file.getName().substring(0, Math.max(0, g.file.getName().lastIndexOf('.')));
-                for (String repo : consoleRow(g.console)[3].split(" ")) {
+                for (String repo : Consoles.consoleRow(g.console)[3].split(" ")) {
                     List<String> names = boxarts(repo);
                     String current = prefs().getString("cover:" + g.file.getPath(), null);
-                    if (current == null || !names.contains(current)) current = bestCover(base, names);
+                    if (current == null || !names.contains(current)) current = CoverMatch.bestCover(base, names);
                     if (current == null) continue;
-                    String title = key(current);
+                    String title = CoverMatch.key(current);
                     List<String> same = new ArrayList<>();
-                    for (String n : names) if (key(n).equals(title)) same.add(n);
+                    for (String n : names) if (CoverMatch.key(n).equals(title)) same.add(n);
                     if (same.size() < 2) {
                         ui.post(() -> view.message("Não há outra capa para " + g.name + ". Envie uma imagem com o mesmo nome do jogo."));
                         return;
@@ -1117,7 +848,7 @@ public final class GamesActivity extends Activity {
         private static final String CONTINUE = "Continuar jogando", FAV = "Favoritos";
         // The tabs: "Continuar jogando" once a game was played, the consoles (the last four once they hold a game)
         // and the favourites.
-        private List<String> tabs = new ArrayList<>(Arrays.asList(SNES, N64, FAV));
+        private List<String> tabs = new ArrayList<>(Arrays.asList(Consoles.SNES, Consoles.N64, FAV));
         private static final String[] BUTTONS = {"Ordenar", "Exibição", "Adicionar jogos", "Controle"};
         private static final String[] SORTS = {"A a Z", "Mais jogados", "Adicionados por último"};
         private int sort;
@@ -1140,6 +871,9 @@ public final class GamesActivity extends Activity {
                 small = new TextPaint(Paint.ANTI_ALIAS_FLAG), big = new TextPaint(Paint.ANTI_ALIAS_FLAG);
         private final Paint image = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG);
         private final RectF r = new RectF();
+        // Reused while drawing (nothing is made in onDraw)
+        private final RectF dst = new RectF(), row = new RectF(), badge = new RectF(), box = new RectF();
+        private final android.graphics.Path clip = new android.graphics.Path();
         private List<Game> all = new ArrayList<>();
         private List<Game> shown = new ArrayList<>();
         private List<File> usb = new ArrayList<>();
@@ -1241,8 +975,8 @@ public final class GamesActivity extends Activity {
             String was = tabName();
             List<String> next = new ArrayList<>();
             if (!recentGames().isEmpty()) next.add(CONTINUE);
-            for (String[] row : CONSOLES) {
-                boolean has = row[0].equals(SNES) || row[0].equals(N64);
+            for (String[] row : Consoles.CONSOLES) {
+                boolean has = row[0].equals(Consoles.SNES) || row[0].equals(Consoles.N64);
                 for (Game g : games) has |= g.console.equals(row[0]);
                 if (has) next.add(row[0]);
             }
@@ -1250,7 +984,7 @@ public final class GamesActivity extends Activity {
             tabs = next;
             // The screen opens on "Continuar jogando" when there is a game to go on with, else on the first console
             int keep = opened ? tabs.indexOf(was) : tabs.indexOf(CONTINUE);
-            if (keep < 0) keep = tabs.indexOf(SNES);
+            if (keep < 0) keep = tabs.indexOf(Consoles.SNES);
             if (keep != tab) {
                 tab = keep;
                 index = 0;
@@ -1608,7 +1342,7 @@ public final class GamesActivity extends Activity {
             c.drawText(TextUtils.ellipsize(g.name, big, w, TextUtils.TruncateAt.END).toString(), x, y, big);
             for (int i = 0; i < MENU.length; i++) {
                 float top = y + 40 * k + 78 * i * k;
-                RectF row = new RectF(x - 16 * k, top, x + w + 16 * k, top + 64 * k);
+                row.set(x - 16 * k, top, x + w + 16 * k, top + 64 * k);
                 if (i == menuIndex) {
                     fill.setColor(0xFFF1EFE8);
                     c.drawRoundRect(row, 14 * k, 14 * k, fill);
@@ -1684,13 +1418,13 @@ public final class GamesActivity extends Activity {
             Bitmap b = a.coverOf(g);
             if (b != null) {
                 c.save();
-                android.graphics.Path clip = new android.graphics.Path();
+                clip.rewind();
                 clip.addRoundRect(r, 14 * k, 14 * k, android.graphics.Path.Direction.CW);
                 c.clipPath(clip);
                 // The whole cover; where its shape differs from the card's, the cover itself, larger and dimmed
                 float sc = Math.max(r.width() / b.getWidth(), r.height() / b.getHeight());
                 float dw = b.getWidth() * sc, dh = b.getHeight() * sc;
-                RectF dst = new RectF(r.centerX() - dw / 2, r.centerY() - dh / 2, r.centerX() + dw / 2, r.centerY() + dh / 2);
+                dst.set(r.centerX() - dw / 2, r.centerY() - dh / 2, r.centerX() + dw / 2, r.centerY() + dh / 2);
                 float fit = Math.min(r.width() / b.getWidth(), r.height() / b.getHeight());
                 if (dw - b.getWidth() * fit > 2 || dh - b.getHeight() * fit > 2) {
                     image.setAlpha(110);
@@ -1705,7 +1439,7 @@ public final class GamesActivity extends Activity {
                 c.drawBitmap(b, null, dst, image);
                 c.restore();
             } else {
-                fill.setColor(g.console.equals(SNES) ? 0xFF3C3489 : 0xFF085041);
+                fill.setColor(g.console.equals(Consoles.SNES) ? 0xFF3C3489 : 0xFF085041);
                 c.drawRoundRect(r, 14 * k, 14 * k, fill);
                 small.setColor(0xFFF1EFE8);
                 String t = TextUtils.ellipsize(g.name, small, r.width() - 24 * k, TextUtils.TruncateAt.END).toString();
@@ -1716,9 +1450,9 @@ public final class GamesActivity extends Activity {
                 stroke.setStrokeWidth(4 * k);
                 c.drawRoundRect(r, 14 * k, 14 * k, stroke);
             }
-            if (twoPlayers(g.name)) {
+            if (CoverMatch.twoPlayers(g.name)) {
                 float bh = 30 * k, bw = 58 * k;
-                RectF badge = new RectF(r.left + 10 * k, r.top + 10 * k, r.left + 10 * k + bw, r.top + 10 * k + bh);
+                badge.set(r.left + 10 * k, r.top + 10 * k, r.left + 10 * k + bw, r.top + 10 * k + bh);
                 fill.setColor(0xB8000000);
                 c.drawRoundRect(badge, 8 * k, 8 * k, fill);
                 small.setColor(0xFFFFFFFF);
@@ -1795,7 +1529,8 @@ public final class GamesActivity extends Activity {
             float ly = y + 260 * k;
             if (!usb.isEmpty()) {
                 fill.setColor(0xFFF1EFE8);
-                RectF b = new RectF(x, ly - 40 * k, x + 760 * k, ly + 20 * k);
+                RectF b = box;
+                b.set(x, ly - 40 * k, x + 760 * k, ly + 20 * k);
                 c.drawRoundRect(b, 30 * k, 30 * k, fill);
                 text.setColor(0xFF1A1A19);
                 c.drawText("Pendrive: " + usb.size() + " jogo(s) novo(s) · OK para copiar", x + 24 * k, ly, text);
@@ -1867,7 +1602,8 @@ public final class GamesActivity extends Activity {
                     int code = PAD_KEYS[row][col];
                     boolean down = pressed.contains(code), ok = tested.contains(code);
                     if (ok) done++;
-                    RectF b = new RectF(x + col * (bw + gap), gy + row * (bh + gap), x + col * (bw + gap) + bw, gy + row * (bh + gap) + bh);
+                    RectF b = box;
+                    b.set(x + col * (bw + gap), gy + row * (bh + gap), x + col * (bw + gap) + bw, gy + row * (bh + gap) + bh);
                     fill.setColor(down ? 0xFF5DCAA5 : ok ? 0xFF1D9E75 : 0x26FFFFFF);
                     c.drawRoundRect(b, bh / 2, bh / 2, fill);
                     text.setColor(ok || down ? 0xFF04342C : 0xFFD3D1C7);

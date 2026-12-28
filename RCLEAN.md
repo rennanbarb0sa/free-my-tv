@@ -1,0 +1,42 @@
+# RClean TV: what this fork changes
+
+RClean TV is a fork of Free My TV (simbasjungles/free-my-tv) for one person's Toshiba and his friends. This file
+lists every place the fork touches, so an update from Free My TV can be merged file by file. CLAUDE.md is Free My
+TV's own guide and still applies.
+
+## Files of RClean's own
+
+| File | What it is |
+|---|---|
+| `GamesActivity.java` | The Games screen: shelf, panels, upload page, covers, opening RetroArch (process `:games`) |
+| `Consoles.java` | The consoles, their files, cores and cover repositories (plain Java) |
+| `CoverMatch.java` | Which box art fits a file name; which games are for two players (plain Java) |
+| `RetroSetup.java` | What is set in RetroArch before each game, as shell commands (plain Java) |
+| `GameExit.java` | Back pressed twice in a game: RetroArch quits and Games comes back; time played |
+| `tests/GamesLogicTest.java`, `tools/test-games.sh` | Checks of the three plain-Java files, run by `tools/check.sh` |
+| `rclean.properties` | The owner's settings (Macapá, Portuguese, Games on), copied to `config.properties` by CI |
+| `.github/workflows/apk.yml` | Builds the owner's APK and friends' (`--generic`, no Games), signs both, publishes one release |
+| `art/retro_games.py`, `app/res/drawable-nodpi/retro_games.png` | The Retro Games card |
+
+## Changes inside Free My TV's files
+
+| File | Change |
+|---|---|
+| `build.sh` | App id `io.rclean.tv` (`--rename-manifest-package`, classes stay in `io.freemytv`); `games` and CI's version numbers; crypto off by default |
+| `AndroidManifest.xml`, `strings.xml` | The name RClean TV, authorities under `io.rclean.tv`, storage permissions, `GamesActivity` |
+| `HomeMode.java` | `PKG`/`CLS` split; Toshiba (HVCL) in `DEBLOAT` and `PROTECTED` |
+| `HomeApps.java` | The Games card on the shelf (`GAMES`, owner's build only); brand colours of the shelf apps |
+| `HomeView.java` | Top tabs (Continuar assistindo, Em alta, Filmes, Séries); the app's colour behind the clock; Continue Watching asks for its permission again |
+| `HomeActivity.java` | Clears the game mark (time played) when the home screen comes back |
+| `RemoteKeys.java`, `RemoteKeyService.java`, `Prefs.java`, `SettingsActivity.java` | Toshiba is Hisense (`HVCL`); the colour keys (blue opens Games, not in live TV); the game exit |
+| `Updates.java` | This repository's releases, the RClean key's certificate, each build's own asset |
+| `Secrets.java`, `PhotoInbox.java`, `Photos.java`, `KeyPage.java`, `WatchArt.java` | `io.rclean.tv` names and paths; larger Continue Watching art |
+| `app/assets/i18n/*.json` | "RClean TV" in Portuguese; the colour keys in every language |
+
+## Rules this fork keeps
+
+- Free My TV's safety rules (CLAUDE.md, "Always") are unchanged: Original and the watchdog stay the way back.
+- Every release is signed with `rclean.keystore` (the GitHub secrets `RCLEAN_KEYSTORE_B64` and `RCLEAN_KEYSTORE_PASS`);
+  TVs refuse an update signed by another key.
+- The Games screen's texts are Portuguese only: it is in the owner's build alone. Anything friends see goes through
+  `Ui.tr` and every catalogue.

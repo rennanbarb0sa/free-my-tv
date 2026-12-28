@@ -1349,7 +1349,7 @@ public class SettingsActivity extends Activity {
                     Ui.tr("Netflix button"), Ui.tr("YouTube button"), Ui.tr("Prime Video button")};
             if (RemoteKeys.HISENSE) return new String[] {Ui.tr("Prime Video button"), Ui.tr("YouTube button"),
                     Ui.tr("Disney+ button"), Ui.tr("All Apps button"), Ui.tr("Settings button"), Ui.tr("Profile button"),
-                    "Botão vermelho", "Botão verde", "Botão amarelo", "Botão azul"};
+                    Ui.tr("Red button"), Ui.tr("Green button"), Ui.tr("Yellow button"), Ui.tr("Blue button")};
             if (RemoteKeys.STEM_NETFLIX) return new String[] {Ui.tr("Netflix button")};
             if (RemoteKeys.KTC) return new String[] {Ui.tr("Tabii button")};
             if (RemoteKeys.XIAOMI_PATCHWALL_ONLY) return new String[] {Ui.tr("PatchWall button")};

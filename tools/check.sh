@@ -20,6 +20,7 @@ if [ "$what" = all ] || [ "$what" = android ]; then
   bash tools/test-remote.sh
   bash tools/test-order.sh
   bash tools/test-net.sh
+  bash tools/test-games.sh   # RClean: the Games screen's logic and RetroArch's setup
 fi
 
 if [ "$what" = all ] || [ "$what" = web ]; then
