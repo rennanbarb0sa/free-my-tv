@@ -742,11 +742,55 @@ public final class GamesActivity extends Activity {
         // card with the game's name and core when it opens; "state loaded" still shows.
         {"notification_show_autoconfig", "false"},
         {"menu_show_load_content_animation", "false"},
+        // Video work on its own thread (the TV's 32-bit CPU), core options in one file of RClean's, remaps beside it
+        {"video_threaded", "true"},
+        {"global_core_options", "true"},
+        {"auto_remaps_enable", "true"},
     };
 
-    static String retroConfig(String cfg) {
+    /**
+     * Nintendo 64 (Mupen64Plus-Next) at the console's own resolution and without the effects that cost the most, with
+     * frames repeated when the TV can't keep up: Super Mario 64 runs on a 32-bit TV CPU that way.
+     */
+    static final String[][] N64_OPTIONS = {
+        {"mupen64plus-cpucore", "dynamic_recompiler"},
+        {"mupen64plus-43screensize", "320x240"},
+        {"mupen64plus-aspect", "4:3"},
+        {"mupen64plus-EnableFBEmulation", "False"},
+        {"mupen64plus-EnableCopyColorToRDRAM", "Off"},
+        {"mupen64plus-EnableCopyDepthToRDRAM", "Off"},
+        {"mupen64plus-EnableLODEmulation", "False"},
+        {"mupen64plus-EnableHWLighting", "False"},
+        {"mupen64plus-MultiSampling", "0"},
+        {"mupen64plus-txFilterMode", "None"},
+        {"mupen64plus-ThreadedRenderer", "True"},
+        {"mupen64plus-FrameDuping", "True"},
+    };
+
+    /** The left stick moves like the cross on consoles that had none (both players); RetroArch's core names. */
+    static final String[] DPAD_CORES = {"Snes9x", "Genesis Plus GX", "Gambatte", "mGBA"};
+    static final String[][] DPAD_REMAP = {
+        {"input_player1_analog_dpad_mode", "1"},
+        {"input_player2_analog_dpad_mode", "1"},
+    };
+
+    /** The shell commands that set all of it, under RetroArch's files folder (cfg is its retroarch.cfg). */
+    static String retroSetup(String cfg) {
+        String dir = cfg.substring(0, cfg.lastIndexOf('/'));
+        String options = dir + "/rclean-core-options.cfg", remaps = dir + "/remaps";
+        String[][] main = Arrays.copyOf(RETRO_CONFIG, RETRO_CONFIG.length + 2);
+        main[RETRO_CONFIG.length] = new String[] {"core_options_path", options};
+        main[RETRO_CONFIG.length + 1] = new String[] {"input_remapping_directory", remaps};
+        StringBuilder all = new StringBuilder(writeConfig(cfg, main)).append(" && ").append(writeConfig(options, N64_OPTIONS));
+        for (String core : DPAD_CORES) all.append(" && ").append(writeConfig(remaps + "/" + core + "/" + core + ".rmp", DPAD_REMAP));
+        // The answer says whether it took: RetroArch's own file holds the quit combo afterwards
+        return all.append(" && grep -c '^input_quit_gamepad_combo = \"4\"' '").append(cfg).append("'").toString();
+    }
+
+    /** Sets these keys in a RetroArch config file (made if missing), keeping every other line. */
+    static String writeConfig(String cfg, String[][] keys) {
         StringBuilder del = new StringBuilder(), add = new StringBuilder();
-        for (String[] kv : RETRO_CONFIG) {
+        for (String[] kv : keys) {
             del.append(del.length() == 0 ? "" : ";").append("/^").append(kv[0]).append(" = /d");
             add.append(kv[0]).append(" = \\\"").append(kv[1]).append("\\\"\\n");
         }
@@ -773,11 +817,24 @@ public final class GamesActivity extends Activity {
         // RetroArch can't take a new game while it's still running from an earlier one (a black screen), so it's
         // closed first through the TV's ADB; if that can't be reached, it opens anyway.
         work.execute(() -> {
+            String problem = null;
             try (Adb adb = Adb.connect(getApplicationContext(), 5_000, null)) {
                 adb.shell("am force-stop " + pkg);
-                adb.shell(retroConfig(cfg));
+                if (!adb.shell(retroSetup(cfg)).trim().equals("1")) problem = "o arquivo de ajustes não aceitou as mudanças";
             } catch (IOException | RuntimeException e) {
-                AppLog.w("games: stopping " + pkg + ": " + e);
+                AppLog.w("games: setting up " + pkg + ": " + e);
+                problem = "sem acesso ao ADB da TV";
+            }
+            // Said before the game covers the screen: without the setup, the quit shortcuts, saves every 10 s and the
+            // N64 settings aren't there.
+            final String warn = problem;
+            if (warn != null) {
+                ui.post(() -> view.message("Aviso: não consegui ajustar o RetroArch (" + warn + "). Os atalhos e o save automático podem não funcionar."));
+                try {
+                    Thread.sleep(3000);
+                } catch (InterruptedException e) {
+                    return;
+                }
             }
             ui.post(() -> {
                 try {

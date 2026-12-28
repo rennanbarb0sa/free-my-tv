@@ -2755,6 +2755,11 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
             // Only read when it's shown: with the picks or the clock, Continue Watching costs nothing.
             final String mode = Prefs.topContent();
             final boolean allowed = WatchNext.allowed(c);
+            // RClean: a reinstall takes the permission away and nothing asked for it again; the tab asks, once a start
+            if (!allowed && !mode.equals(Prefs.TOP_NONE) && !askedWatch) {
+                askedWatch = true;
+                HomeMode.requestWatchGrant(c);
+            }
             final List<WatchNext.Item> w = !mode.equals(Prefs.TOP_NONE) ? WatchNext.load(c) : new ArrayList<>();
             handler.post(() -> {
                 // A provider/package refresh must not cancel a drag or undo a move that was just saved.
@@ -2771,6 +2776,8 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
             });
         });
     }
+
+    private static volatile boolean askedWatch;
 
     /** Apps installed, removed or updated (also while another app is open): the next reload reads them again. */
     private final LauncherApps.Callback packages = new LauncherApps.Callback() {
