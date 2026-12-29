@@ -15,6 +15,7 @@ TV's own guide and still applies.
 | `GameExit.java` | Back pressed twice in a game: RetroArch quits and Games comes back; time played |
 | `tests/GamesLogicTest.java`, `tools/test-games.sh` | Checks of the three plain-Java files, run by `tools/check.sh` |
 | `rclean.properties` | The owner's settings (Macapá, Portuguese, Games on), copied to `config.properties` by CI |
+| `rclean.version` | The version people see (1.0, 1.1, …); raise it in the push that should reach the TVs |
 | `.github/workflows/apk.yml` | Builds the owner's APK and friends' (`--generic`, no Games), signs both, publishes one release |
 | `art/retro_games.py`, `app/res/drawable-nodpi/retro_games.png` | The Retro Games card |
 
@@ -40,6 +41,10 @@ TV's own guide and still applies.
   TVs refuse an update signed by another key.
 - The Games screen's texts are Portuguese only: it is in the owner's build alone. Anything friends see goes through
   `Ui.tr` and every catalogue.
+
+- The numbering started over at 1.0 (the build after 1.38, "v30"). `Updates` compares names, so a TV on 1.38 or older
+  doesn't see 1.0 or what follows: it needs one `adb install -r` of 1.0 or newer (the versionCode is higher, nothing is lost).
+  From 1.0 on, TVs update by themselves. "v27", "v28" below are the old numbering.
 
 ## Fase 4 (v27): Ferramentas
 
