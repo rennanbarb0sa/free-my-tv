@@ -221,6 +221,7 @@ final class KidsView extends View {
 
     @Override protected void onDraw(Canvas c) {
         float w = getWidth(), h = getHeight();
+        fill.setColor(0xFFFFFFFF);   // opaque: the last card left its colour in the paint
         fill.setShader(sky);
         c.drawRect(0, 0, w, h, fill);
         fill.setShader(null);

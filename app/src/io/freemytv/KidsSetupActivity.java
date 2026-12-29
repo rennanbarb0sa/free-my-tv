@@ -199,6 +199,7 @@ public class KidsSetupActivity extends Activity {
 
         @Override protected void onDraw(Canvas c) {
             float w = getWidth(), h = getHeight(), k = w / 1280f;
+            fill.setColor(0xFFFFFFFF);   // opaque: the last row left its see-through colour in the paint
             fill.setShader(new LinearGradient(0, 0, w, h, 0xFF101826, 0xFF05070C, Shader.TileMode.CLAMP));
             c.drawRect(0, 0, w, h, fill);
             fill.setShader(null);
