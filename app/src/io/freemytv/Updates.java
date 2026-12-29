@@ -43,9 +43,11 @@ import java.security.MessageDigest;
 final class Updates {
     private Updates() {}
 
-    private static final String LATEST = "https://api.github.com/repos/rennanbarb0sa/free-my-tv/releases/latest";
+    private static final String LATEST = "https://api.github.com/repos/rennanbarb0sa/rclean-tv/releases/latest";
     // The only place the APK may come from: this repository's releases (github.com redirects to its download host).
-    private static final String RELEASES = "https://github.com/rennanbarb0sa/free-my-tv/releases/download/";
+    private static final String RELEASES = "https://github.com/rennanbarb0sa/rclean-tv/releases/download/";
+    // RClean: the repository's name before it became rclean-tv (GitHub may still answer with it)
+    private static final String RELEASES_OLD = "https://github.com/rennanbarb0sa/free-my-tv/releases/download/";
     // The release key's certificate, as `apksigner verify --print-certs` shows it: only APKs signed with it come in.
     // RClean: rclean.keystore's certificate (the GitHub secret RCLEAN_KEYSTORE_B64 signs every build with it).
     private static final String RELEASE_CERT = "d952609755bbcb6229b023084723313c27a74218f89620c0ae8573001fe39c1d";
@@ -216,7 +218,7 @@ final class Updates {
             if (asset == null) throw new IOException(ASSET + " isn't in release " + version);
             String url = asset.optString("browser_download_url"), digest = asset.optString("digest");
             long size = asset.optLong("size");
-            if (!url.startsWith(RELEASES) || size <= 0 || size > MAX_SIZE) {
+            if (!(url.startsWith(RELEASES) || url.startsWith(RELEASES_OLD)) || size <= 0 || size > MAX_SIZE) {
                 throw new IOException("unexpected " + ASSET + ": " + url + ", " + size + " bytes");
             }
             // One name per upload: an asset replaced under the same tag is fetched again.

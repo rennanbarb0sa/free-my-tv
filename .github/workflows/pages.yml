@@ -1,5 +1,5 @@
 # RClean: publishes only the friends' page (rclean-site/) to GitHub Pages, at
-# rennanbarb0sa.github.io/free-my-tv/rclean/. Free My TV's own site (docs/) is not published from this fork.
+# rennanbarb0sa.github.io/rclean-tv/. Free My TV's own site (docs/) is not published from this fork.
 name: Website
 
 on:
@@ -27,9 +27,8 @@ jobs:
       - uses: actions/checkout@v7
       - name: Site
         run: |
-          mkdir -p _site/rclean
-          cp -R rclean-site/. _site/rclean/
-          printf '<!DOCTYPE html><meta charset="utf-8"><meta http-equiv="refresh" content="0; url=rclean/"><a href="rclean/">RClean TV</a>\n' > _site/index.html
+          mkdir -p _site
+          cp -R rclean-site/. _site/
       - uses: actions/configure-pages@v6
         with:
           enablement: true

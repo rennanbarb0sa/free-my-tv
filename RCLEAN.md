@@ -59,4 +59,5 @@ TV's own guide and still applies.
   `RemoteKeyService` swallows the remote's app, colour, settings, apps and input keys while it's on (`Kids.blocks`);
   `SettingsActivity` and `ToolsActivity` close on resume while it's on. `HomeApps.kidsCandidates` never lists a
   settings app. kids.json goes in the backup.
-- `rclean-site/`: the friends' page; `pages.yml` publishes only it, at /free-my-tv/rclean/ (docs/ is no longer published).
+- `rclean-site/`: the friends' page; `pages.yml` publishes only it, at rennanbarb0sa.github.io/rclean-tv/ (docs/ is no longer published). The repository was renamed from
+  free-my-tv to rclean-tv; `Updates` accepts downloads under either name.
