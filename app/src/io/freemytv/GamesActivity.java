@@ -1501,6 +1501,13 @@ public final class GamesActivity extends Activity {
         private void drawContinue(Canvas c, float m) {
             float top0 = 260 * k, gap = 32 * k, cw = (getWidth() - 2 * m - 3 * gap) / 4, ch = cw / COVER;
             float rowH = ch + 112 * k;
+            // Two rows and their names above the hint bar: smaller cards where the screen is short of room
+            float room = getHeight() - 130 * k - top0;
+            if (2 * rowH > room) {
+                ch = (room / 2 - 112 * k);
+                cw = ch * COVER;
+                rowH = ch + 112 * k;
+            }
             Set<String> fav = a.favorites();
             for (int i = 0; i < shown.size() && i < CONTINUE_MAX; i++) {
                 Game g = shown.get(i);
@@ -1573,28 +1580,35 @@ public final class GamesActivity extends Activity {
                 c.drawText(TextUtils.ellipsize(note, small, box.width() - 48 * k, TextUtils.TruncateAt.END).toString(), x, base, small);
                 return;
             }
+            // Each action with the TV remote's key and the PS5 controller's, side by side
             String[] keys;
-            if (zone == Z_TOP) keys = new String[] {"OK", "Escolher", "↓", "Ver os jogos"};
-            else if (usingPad) keys = new String[] {"✕", continueTab() ? "Continuar" : "Jogar", "△", "Opções",
-                    "Create + Options", "Sair do jogo"};
-            else keys = new String[] {"OK", continueTab() ? "Continuar" : "Jogar", "MENU", "Opções",
-                    "Voltar 2×", "Sair do jogo"};
-            for (int i = 0; i < keys.length; i += 2) {
-                float kw = small.measureText(keys[i]) + 26 * k;
-                box.set(x, base - 26 * k, x + kw, base + 10 * k);
-                fill.setColor(0xF0F1EFE8);
-                c.drawRoundRect(box, 18 * k, 18 * k, fill);
-                small.setColor(0xFF1A1A19);
-                c.drawText(keys[i], x + 13 * k, base, small);
-                x += kw + 12 * k;
+            if (zone == Z_TOP) keys = new String[] {"OK", "✕", "Escolher", "↓", "↓", "Ver os jogos"};
+            else keys = new String[] {"OK", "✕", continueTab() ? "Continuar" : "Jogar", "MENU", "△", "Opções",
+                    "← ←", "Create + Options", "No jogo: sair e salvar"};
+            for (int i = 0; i < keys.length; i += 3) {
+                for (int j = 0; j < 2; j++) {
+                    if (j == 1 && keys[i + 1].equals(keys[i])) continue;
+                    float kw = small.measureText(keys[i + j]) + 26 * k;
+                    box.set(x, base - 26 * k, x + kw, base + 10 * k);
+                    fill.setColor(j == 0 ? 0xF0F1EFE8 : 0xFF2B2D33);
+                    c.drawRoundRect(box, 18 * k, 18 * k, fill);
+                    if (j == 1) {
+                        stroke.setColor(0x66FFFFFF);
+                        c.drawRoundRect(box, 18 * k, 18 * k, stroke);
+                    }
+                    small.setColor(j == 0 ? 0xFF1A1A19 : 0xFFF1EFE8);
+                    c.drawText(keys[i + j], x + 13 * k, base, small);
+                    x += kw + 8 * k;
+                }
+                x += 4 * k;
                 small.setColor(0xFFE0DED6);
-                c.drawText(keys[i + 1], x, base, small);
-                x += small.measureText(keys[i + 1]) + 40 * k;
+                c.drawText(keys[i + 2], x, base, small);
+                x += small.measureText(keys[i + 2]) + 40 * k;
             }
-            // The focused game, on the right
-            if (zone == Z_GRID && index < shown.size()) {
+            // The focused game, on the right, where the cards don't show its name (the small size)
+            if (zone == Z_GRID && index < shown.size() && cols > 6 && !continueTab()) {
                 Game g = shown.get(index);
-                String info = (cols > 6 && !continueTab() ? g.name + "  ·  " : "") + meta(g);
+                String info = g.name + "  ·  " + meta(g);
                 small.setColor(0xFF9A9993);
                 float right = getWidth() - m - 24 * k, room = right - x;
                 if (room > 80 * k) {
