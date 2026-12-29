@@ -1779,6 +1779,42 @@ public final class GamesActivity extends Activity {
                 {"L1", "R1", "L2", "R2"},
                 {"Options", "Create", "L3", "R3"}};
 
+        private void drawAdd(Canvas c) {
+            panelBox(c, 1300 * k, 760 * k);
+            float x = r.left + 60 * k, y = r.top + 90 * k, qrRight = r.right - 60 * k;
+            big.setColor(0xFFF1EFE8);
+            c.drawText("Adicionar jogos", x, y, big);
+            text.setColor(0xFFD3D1C7);
+            if (address == null) {
+                c.drawText("A TV não está numa rede Wi-Fi ou cabo: conecte e abra de novo.", x, y + 70 * k, text);
+            } else {
+                c.drawText("No celular ou PC, na mesma rede, abra:", x, y + 70 * k, text);
+                big.setColor(0xFF9FE1CB);
+                c.drawText(address, x, y + 130 * k, big);
+                small.setColor(0xFF9A9993);
+                c.drawText("Ou aponte a câmera para o código. Funciona enquanto esta tela estiver aberta.", x, y + 180 * k, small);
+                drawQr(c, address, qrRight - 300 * k, r.top + 60 * k, 300 * k);
+            }
+            float ly = y + 260 * k;
+            if (!usb.isEmpty()) {
+                fill.setColor(0xFFF1EFE8);
+                RectF b = box;
+                b.set(x, ly - 40 * k, x + 760 * k, ly + 20 * k);
+                c.drawRoundRect(b, 30 * k, 30 * k, fill);
+                text.setColor(0xFF1A1A19);
+                c.drawText("Pendrive: " + usb.size() + " jogo(s) novo(s) · OK para copiar", x + 24 * k, ly, text);
+                ly += 70 * k;
+            }
+            small.setColor(0xFFB4B2A9);
+            if (arrivals.isEmpty()) {
+                c.drawText("Os jogos que chegarem aparecem aqui, já separados por console.", x, ly + 20 * k, small);
+            }
+            for (String s : arrivals) {
+                ly += 44 * k;
+                c.drawText(s, x, ly, small);
+            }
+        }
+
         private void drawPad(Canvas c) {
             panelBox(c, 1400 * k, 860 * k);
             float x = r.left + 60 * k, y = r.top + 90 * k;
