@@ -66,3 +66,12 @@ TV's own guide and still applies.
   settings app. kids.json goes in the backup.
 - `rclean-site/`: the friends' page; `pages.yml` publishes only it, at rennanbarb0sa.github.io/rclean-tv/ (docs/ is no longer published). The repository was renamed from
   free-my-tv to rclean-tv; `Updates` accepts downloads under either name.
+
+## 1.1
+
+- GitHub keeps the three newest releases (`apk.yml`). A TV can't install an older one over a newer one (Android refuses
+  a lower versionCode): going back means publishing the old code with a new number, or backup, Original, uninstall and install.
+- Perfil infantil in `GamesActivity` (`setKids`, on every resume): no gear, no *Trocar capa* or *Apagar jogo* in a game's
+  menu, and no way to the store when RetroArch is missing.
+- Covers: read only when their card is drawn (every one was decoded again on each return from a game), and out of memory
+  while Games is behind a game (`onStop`).

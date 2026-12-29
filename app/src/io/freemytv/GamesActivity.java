@@ -74,7 +74,8 @@ public final class GamesActivity extends Activity {
 
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final ExecutorService work = Executors.newSingleThreadExecutor();
-    private final ExecutorService covers = Executors.newSingleThreadExecutor();
+    private final ExecutorService covers = Executors.newSingleThreadExecutor();   // looks for covers on the internet
+    private final ExecutorService pictures = Executors.newSingleThreadExecutor();   // reads the ones already on the TV
     private GamesView view;
     private Upload upload;
 
@@ -103,7 +104,14 @@ public final class GamesActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         GameExit.playing(this, null);
+        view.setKids(Kids.on(this));
         work.execute(this::scan);
+    }
+
+    /** Behind a game (or anything else) the covers leave the memory to it; the ones on screen are read again after. */
+    @Override protected void onStop() {
+        super.onStop();
+        coverCache.evictAll();
     }
 
     @Override protected void onPause() {
@@ -116,6 +124,7 @@ public final class GamesActivity extends Activity {
         stopUpload();
         work.shutdownNow();
         covers.shutdownNow();
+        pictures.shutdownNow();
     }
 
     // MARK: - Storage permission and the library
@@ -192,8 +201,15 @@ public final class GamesActivity extends Activity {
         }
         final List<File> usb = readable ? usbGames() : new ArrayList<>();
         final java.util.Properties times = GameExit.playtime(this);
+        // Covers already on the TV are read only when their card is drawn (coverOf); the missing ones are looked for
+        List<Game> missing = new ArrayList<>();
+        for (Game g : games) {
+            if (hadCover.contains(g.file.getPath())) continue;
+            if (ownCover(g) != null || cachedCover(g, ".png").exists()) hadCover.add(g.file.getPath());
+            else if (!cachedCover(g, ".nomatch").exists()) missing.add(g);
+        }
         ui.post(() -> view.setGames(games, usb, readable, times));
-        for (Game g : games) covers.execute(() -> cover(g));
+        for (Game g : missing) covers.execute(() -> cover(g));
     }
 
     /** Games on USB drives that aren't in the library yet (by name). */
@@ -356,43 +372,71 @@ public final class GamesActivity extends Activity {
 
     private final Set<String> coversWanted = Collections.newSetFromMap(new java.util.concurrent.ConcurrentHashMap<>());
 
-    /** The cover in memory, or null while it's read again (from the disk cache, once it was pushed out of memory). */
+    /** The cover in memory, or null while it's read from the TV's storage. */
     Bitmap coverOf(Game g) {
-        Bitmap b = coverCache.get(g.file.getPath());
-        if (b == null && hadCover.contains(g.file.getPath()) && coversWanted.add(g.file.getPath())) {
-            covers.execute(() -> {
-                cover(g);
-                coversWanted.remove(g.file.getPath());
+        String path = g.file.getPath();
+        Bitmap b = coverCache.get(path);
+        if (b == null && hadCover.contains(path) && !pictures.isShutdown() && coversWanted.add(path)) {
+            pictures.execute(() -> {
+                loadCover(g);
+                coversWanted.remove(path);
             });
         }
         return b;
     }
 
-    // Games that had a cover in memory: only those are read again once pushed out (the others have none)
+    // Games with a cover on the TV: only those are read when their card shows (the others have none)
     private final Set<String> hadCover = Collections.newSetFromMap(new java.util.concurrent.ConcurrentHashMap<>());
 
-    private void cover(Game g) {
-        File dir = new File(getCacheDir(), "covers/" + g.console);
-        dir.mkdirs();
+    private static String baseName(Game g) {
         String base = g.file.getName();
         int dot = base.lastIndexOf('.');
-        if (dot > 0) base = base.substring(0, dot);
-        // A picture of the person's own beside the game, named as it, wins (sent from the page or copied there)
+        return dot > 0 ? base.substring(0, dot) : base;
+    }
+
+    private File cachedCover(Game g, String ext) {
+        return new File(new File(getCacheDir(), "covers/" + g.console), baseName(g) + ext);
+    }
+
+    /** A picture of the person's own beside the game, named as it (sent from the page or copied there), or null. */
+    private static File ownCover(Game g) {
         for (String e : new String[] {"png", "jpg", "jpeg"}) {
-            File own = new File(g.file.getParentFile(), base + "." + e);
-            if (!own.exists()) continue;
-            BitmapFactory.Options o = new BitmapFactory.Options();
-            o.inSampleSize = own.length() > 1_500_000 ? 4 : 2;
-            Bitmap b = BitmapFactory.decodeFile(own.getPath(), o);
-            if (b != null) {
-                coverCache.put(g.file.getPath(), b);
-                hadCover.add(g.file.getPath());
-                ui.post(view::invalidate);
-                return;
-            }
+            File own = new File(g.file.getParentFile(), baseName(g) + "." + e);
+            if (own.exists()) return own;
         }
-        File cached = new File(dir, base + ".png");
-        File missing = new File(dir, base + ".nomatch");
+        return null;
+    }
+
+    /** Reads a cover that is on the TV into memory: the person's own picture wins. False when there's none to read. */
+    private boolean loadCover(Game g) {
+        BitmapFactory.Options o = new BitmapFactory.Options();
+        File own = ownCover(g), cached = cachedCover(g, ".png");
+        Bitmap b = null;
+        if (own != null) {
+            o.inSampleSize = own.length() > 1_500_000 ? 4 : 2;
+            b = BitmapFactory.decodeFile(own.getPath(), o);
+        }
+        if (b == null && cached.exists()) {
+            o.inSampleSize = 2;
+            b = BitmapFactory.decodeFile(cached.getPath(), o);
+            if (b == null) cached.delete();   // a link's text kept by an earlier version: fetched again next time
+        }
+        if (b == null) {
+            hadCover.remove(g.file.getPath());   // or every frame would try again
+            return false;
+        }
+        coverCache.put(g.file.getPath(), b);
+        hadCover.add(g.file.getPath());
+        ui.post(view::invalidate);
+        return true;
+    }
+
+    /** Finds a game's cover on the internet when the TV has none, and reads it. */
+    private void cover(Game g) {
+        String base = baseName(g);
+        File cached = cachedCover(g, ".png"), missing = cachedCover(g, ".nomatch");
+        cached.getParentFile().mkdirs();
+        if (ownCover(g) != null && loadCover(g)) return;
         if (!cached.exists() && !missing.exists()) {
             try {
                 String repo = null, name = null, chosen = prefs().getString("cover:" + g.file.getPath(), null);
@@ -415,9 +459,11 @@ public final class GamesActivity extends Activity {
                         if (target.endsWith(".png") && !target.contains("/")) data = boxart(repo, target);
                     }
                     if (data != null && isImage(data)) {
-                        try (OutputStream o = new FileOutputStream(cached)) {
+                        File part = cachedCover(g, ".part");   // never read half written
+                        try (OutputStream o = new FileOutputStream(part)) {
                             o.write(data);
                         }
+                        if (!part.renameTo(cached)) AppLog.w("games: couldn't keep cover " + name);
                     } else {
                         AppLog.w("games: cover " + name + ": not a picture");
                     }
@@ -426,22 +472,8 @@ public final class GamesActivity extends Activity {
                 AppLog.w("games: cover " + base + ": " + e);
             }
         }
-        if (cached.exists()) {
-            BitmapFactory.Options o = new BitmapFactory.Options();
-            o.inSampleSize = 2;
-            Bitmap b = BitmapFactory.decodeFile(cached.getPath(), o);
-            if (b == null) cached.delete();   // a link's text kept by an earlier version: fetched again next time
-            if (b != null) {
-                coverCache.put(g.file.getPath(), b);
-                hadCover.add(g.file.getPath());
-                ui.post(view::invalidate);
-            }
-        }
+        if (cached.exists()) loadCover(g);
     }
-
-
-
-
 
     /** One file of the console's Named_Boxarts folder, or null when it isn't there. */
     private static byte[] boxart(String repo, String file) throws IOException {
@@ -869,7 +901,10 @@ public final class GamesActivity extends Activity {
         private List<String> tabs = new ArrayList<>(Arrays.asList(Consoles.SNES, Consoles.N64, FAV));
         // At the top right only the gear (everything that sets up the screen) and Sair (back to the home screen)
         private static final String GEAR = "\u2699";
-        private static final String[] BUTTONS = {GEAR, "Sair"};
+        private static final String[] BUTTONS = {GEAR, "Sair"}, KIDS_BUTTONS = {"Sair"};
+        // Perfil infantil: no gear, and a game's menu without its cover and Apagar jogo
+        private boolean kids;
+        private String[] buttons = BUTTONS;
         private static final String[] SETTINGS = {"Adicionar jogos", "Exibição", "Ordenar", "Controle do PS5", "Teclado",
                 "Atualizar capas", "Atalhos dos botões"};
         private static final String[] SIZE_NAMES = {"Pequeno · 8 por linha", "Médio · 6 por linha", "Grande · 4 por linha",
@@ -1034,7 +1069,7 @@ public final class GamesActivity extends Activity {
             }
             if (!opened && zone == Z_TOP) zone = Z_GRID;
             opened = true;
-            top = Math.min(top, tabs.size() + BUTTONS.length - 1);
+            top = Math.min(top, tabs.size() + buttons.length - 1);
             refilter();
         }
 
@@ -1082,7 +1117,25 @@ public final class GamesActivity extends Activity {
             invalidate();
         }
 
+        /** Perfil infantil on or off (read on every resume): what deletes or changes things goes away with it on. */
+        void setKids(boolean on) {
+            if (on == kids) return;
+            kids = on;
+            buttons = on ? KIDS_BUTTONS : BUTTONS;
+            top = Math.min(top, tabs.size() + buttons.length - 1);
+            menuIndex = 0;
+            if (on && panel != P_NONE) {
+                fromSettings = false;
+                closePanel();
+            }
+            invalidate();
+        }
+
         void showRetroArchMissing() {
+            if (kids) {   // its panel opens the store
+                message("Falta o RetroArch. Peça ajuda a um adulto.");
+                return;
+            }
             panel = P_RETRO;
             invalidate();
         }
@@ -1159,7 +1212,7 @@ public final class GamesActivity extends Activity {
                 return true;
             }
             if (panel == P_MENU && (code == KeyEvent.KEYCODE_DPAD_UP || code == KeyEvent.KEYCODE_DPAD_DOWN)) {
-                menuIndex = Math.max(0, Math.min(MENU.length - 1, menuIndex + (code == KeyEvent.KEYCODE_DPAD_UP ? -1 : 1)));
+                menuIndex = Math.max(0, Math.min(menuItems() - 1, menuIndex + (code == KeyEvent.KEYCODE_DPAD_UP ? -1 : 1)));
                 invalidate();
                 return true;
             }
@@ -1216,7 +1269,7 @@ public final class GamesActivity extends Activity {
                     if (!shown.isEmpty()) zone = Z_GRID;
                 } else if (dx != 0) {
                     // The focus only moves: a tab is chosen with OK, so the list stays put on the way to the buttons
-                    int n = tabs.size() + BUTTONS.length;
+                    int n = tabs.size() + buttons.length;
                     top = Math.max(0, Math.min(n - 1, top + dx));
                 }
             } else if (continueTab()) {
@@ -1273,10 +1326,10 @@ public final class GamesActivity extends Activity {
             if (panel != P_NONE) return;
             int n = tabs.size();
             if (zone == Z_TOP) {
-                if (top == n) {
+                if (top >= n && buttons[top - n].equals(GEAR)) {
                     settingsIndex = 0;
                     panel = P_SETTINGS;
-                } else if (top == n + 1) {
+                } else if (top >= n) {
                     a.finish();
                     return;
                 } else if (top != tab) {
@@ -1294,6 +1347,10 @@ public final class GamesActivity extends Activity {
         }
 
         private static final String[] MENU = {"Jogar", "Favoritar", "Trocar capa", "Apagar jogo"};
+
+        private int menuItems() {
+            return kids ? 2 : MENU.length;
+        }
 
         private String menuLabel(int i) {
             if (i == 1 && index < shown.size() && a.favorites().contains(shown.get(index).file.getPath())) {
@@ -1500,9 +1557,9 @@ public final class GamesActivity extends Activity {
             if (need > getWidth() - 2 * m) text.setTextSize(26 * k * (getWidth() - 2 * m) / need);
             float x = m;
             int nt = tabs.size();
-            for (int i = 0; i < nt + BUTTONS.length; i++) {
+            for (int i = 0; i < nt + buttons.length; i++) {
                 boolean isTab = i < nt;
-                String label = isTab ? tabs.get(i) : BUTTONS[i - nt];
+                String label = isTab ? tabs.get(i) : buttons[i - nt];
                 if (i == nt) x = getWidth() - m - buttonsWidth();
                 boolean gear = !isTab && label.equals(GEAR);
                 float w = gear ? 52 * k : text.measureText(label) + 44 * k;
@@ -1553,11 +1610,11 @@ public final class GamesActivity extends Activity {
         private void drawMenu(Canvas c) {
             Game g = index < shown.size() ? shown.get(index) : null;
             if (g == null) return;
-            panelBox(c, 640 * k, (150 + 78 * MENU.length) * k);
+            panelBox(c, 640 * k, (150 + 78 * menuItems()) * k);
             float x = r.left + 50 * k, y = r.top + 80 * k, w = r.width() - 100 * k;
             big.setColor(0xFFF1EFE8);
             c.drawText(TextUtils.ellipsize(g.name, big, w, TextUtils.TruncateAt.END).toString(), x, y, big);
-            for (int i = 0; i < MENU.length; i++) {
+            for (int i = 0; i < menuItems(); i++) {
                 float top = y + 40 * k + 78 * i * k;
                 row.set(x - 16 * k, top, x + w + 16 * k, top + 64 * k);
                 if (i == menuIndex) {
@@ -1585,7 +1642,7 @@ public final class GamesActivity extends Activity {
 
         private float buttonsWidth() {
             float w = 0;
-            for (String b : BUTTONS) w += (b.equals(GEAR) ? 52 * k : text.measureText(b) + 44 * k) + 18 * k;
+            for (String b : buttons) w += (b.equals(GEAR) ? 52 * k : text.measureText(b) + 44 * k) + 18 * k;
             return w - 18 * k;
         }
 
@@ -1603,9 +1660,9 @@ public final class GamesActivity extends Activity {
                 String msg = !readable ? "Preparando o acesso aos jogos… se não mudar, abra de novo."
                         : !scanned ? "Procurando jogos…"
                         : tabName().equals(FAV) ? "Segure OK num jogo para favoritar."
-                        : "Nenhum jogo de " + tabName() + " ainda. Vá em Adicionar jogos.";
+                        : "Nenhum jogo de " + tabName() + (kids ? " ainda." : " ainda. Vá em Adicionar jogos.");
                 c.drawText(msg, m, top0 + 60 * k, text);
-                if (!usb.isEmpty()) {
+                if (!usb.isEmpty() && !kids) {
                     small.setColor(0xFF9FE1CB);
                     c.drawText("Pendrive com " + usb.size() + " jogo(s) novo(s): abra Adicionar jogos para copiar.", m, top0 + 110 * k, small);
                 }
