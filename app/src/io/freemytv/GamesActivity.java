@@ -721,6 +721,20 @@ public final class GamesActivity extends Activity {
         }
     }
 
+    /** Looks again for the covers that weren't found (a game renamed, a cover added since): forgets the misses. */
+    void refreshCovers() {
+        covers.execute(() -> {
+            File[] dirs = new File(getCacheDir(), "covers").listFiles();
+            if (dirs != null) {
+                for (File d : dirs) {
+                    File[] fs = d.isDirectory() ? d.listFiles() : null;
+                    if (fs != null) for (File f : fs) if (f.getName().endsWith(".nomatch")) f.delete();
+                }
+            }
+            work.execute(this::scan);
+        });
+    }
+
     void stopUpload() {
         if (upload != null) upload.close();
         upload = null;
@@ -850,7 +864,16 @@ public final class GamesActivity extends Activity {
         // The tabs: "Continuar jogando" once a game was played, the consoles (the last four once they hold a game)
         // and the favourites.
         private List<String> tabs = new ArrayList<>(Arrays.asList(Consoles.SNES, Consoles.N64, FAV));
-        private static final String[] BUTTONS = {"Ordenar", "Exibição", "Adicionar jogos", "Controle"};
+        // At the top right only the gear (everything that sets up the screen) and Sair (back to the home screen)
+        private static final String GEAR = "\u2699";
+        private static final String[] BUTTONS = {GEAR, "Sair"};
+        private static final String[] SETTINGS = {"Adicionar jogos", "Exibição", "Ordenar", "Controle do PS5", "Teclado",
+                "Atualizar capas"};
+        private static final String[] SIZE_NAMES = {"Pequeno · 8 por linha", "Médio · 6 por linha", "Grande · 4 por linha",
+                "Extra grande · 3 por linha"};
+        private int settingsIndex;
+        private boolean fromSettings;
+        private String lastKey;
         private static final String[] SORTS = {"A a Z", "Mais jogados", "Adicionados por último"};
         private int sort;
         private java.util.Properties times = new java.util.Properties();
@@ -863,7 +886,8 @@ public final class GamesActivity extends Activity {
         private static final int[] SIZES = {8, 6, 4, 3};
         private static final float COVER = 1.38f;
         private int cols = 4;
-        private static final int P_NONE = 0, P_ADD = 1, P_PAD = 2, P_RETRO = 3, P_MENU = 4, P_DELETE = 5;
+        private static final int P_NONE = 0, P_ADD = 1, P_PAD = 2, P_RETRO = 3, P_MENU = 4, P_DELETE = 5, P_SETTINGS = 6,
+                P_KEYS = 7;
         private int menuIndex;
         // The focus's spring, the panel's sheet, and which remote is in use (its keys in the hints)
         private String focusKey, prevKey;
@@ -914,7 +938,11 @@ public final class GamesActivity extends Activity {
         }
 
         private void nextSort() {
-            sort = (sort + 1) % SORTS.length;
+            nextSort(1);
+        }
+
+        private void nextSort(int dir) {
+            sort = (sort + dir + SORTS.length) % SORTS.length;
             a.getSharedPreferences("games", Context.MODE_PRIVATE).edit().putInt("sort", sort).apply();
             message("Ordem: " + SORTS[sort]);
             index = 0;
@@ -964,13 +992,17 @@ public final class GamesActivity extends Activity {
         }
 
         /** The next size of "Exibição", kept for next time; the focused game stays in view. */
-        private void nextSize() {
-            int i = 0;
-            while (i < SIZES.length && SIZES[i] != cols) i++;
-            cols = SIZES[(i + 1) % SIZES.length];
+        private void nextSize(int dir) {
+            cols = SIZES[(sizeIndex() + dir + SIZES.length) % SIZES.length];
             scrollRow = 0;
             a.getSharedPreferences("games", Context.MODE_PRIVATE).edit().putInt("cols", cols).apply();
             invalidate();
+        }
+
+        private int sizeIndex() {
+            int i = 0;
+            while (i < SIZES.length && SIZES[i] != cols) i++;
+            return i % SIZES.length;
         }
 
         void setGames(List<Game> games, List<File> usb, boolean readable, java.util.Properties times) {
@@ -1087,6 +1119,25 @@ public final class GamesActivity extends Activity {
                 invalidate();
                 return true;
             }
+            if (panel == P_KEYS) {
+                InputDevice d = e.getDevice();
+                lastKey = KeyEvent.keyCodeToString(code).replace("KEYCODE_", "") + "  (" + code + ")"
+                        + (d != null ? "  ·  " + d.getName() : "");
+                invalidate();
+                return true;
+            }
+            if (panel == P_SETTINGS && isDpad(code)) {
+                if (code == KeyEvent.KEYCODE_DPAD_UP || code == KeyEvent.KEYCODE_DPAD_DOWN) {
+                    settingsIndex = Math.max(0, Math.min(SETTINGS.length - 1,
+                            settingsIndex + (code == KeyEvent.KEYCODE_DPAD_UP ? -1 : 1)));
+                } else if (settingsIndex == 1 || settingsIndex == 2) {
+                    int dir = code == KeyEvent.KEYCODE_DPAD_LEFT ? -1 : 1;
+                    if (settingsIndex == 1) nextSize(dir);
+                    else nextSort(dir);
+                }
+                invalidate();
+                return true;
+            }
             if (panel == P_MENU && (code == KeyEvent.KEYCODE_DPAD_UP || code == KeyEvent.KEYCODE_DPAD_DOWN)) {
                 menuIndex = Math.max(0, Math.min(MENU.length - 1, menuIndex + (code == KeyEvent.KEYCODE_DPAD_UP ? -1 : 1)));
                 invalidate();
@@ -1184,6 +1235,10 @@ public final class GamesActivity extends Activity {
                 menuAction();
                 return;
             }
+            if (panel == P_SETTINGS) {
+                settingsAction();
+                return;
+            }
             if (panel == P_DELETE) {
                 Game g = index < shown.size() ? shown.get(index) : null;
                 panel = P_NONE;
@@ -1195,19 +1250,11 @@ public final class GamesActivity extends Activity {
             int n = tabs.size();
             if (zone == Z_TOP) {
                 if (top == n) {
-                    nextSort();
-                    return;
+                    settingsIndex = 0;
+                    panel = P_SETTINGS;
                 } else if (top == n + 1) {
-                    nextSize();
+                    a.finish();
                     return;
-                } else if (top == n + 2) {
-                    address = a.startUpload();
-                    arrivals.clear();
-                    panel = P_ADD;
-                } else if (top == n + 3) {
-                    tested.clear();
-                    pressed.clear();
-                    panel = P_PAD;
                 } else if (top != tab) {
                     tab = top;
                     index = 0;
@@ -1253,10 +1300,95 @@ public final class GamesActivity extends Activity {
             invalidate();
         }
 
+        private void settingsAction() {
+            fromSettings = true;
+            switch (settingsIndex) {
+                case 0:
+                    address = a.startUpload();
+                    arrivals.clear();
+                    panel = P_ADD;
+                    break;
+                case 1: nextSize(1); break;
+                case 2: nextSort(1); break;
+                case 3:
+                    tested.clear();
+                    pressed.clear();
+                    panel = P_PAD;
+                    break;
+                case 4:
+                    lastKey = null;
+                    panel = P_KEYS;
+                    break;
+                default:
+                    a.refreshCovers();
+                    panel = P_NONE;
+                    message("Buscando de novo as capas que faltam…");
+                    break;
+            }
+            invalidate();
+        }
+
         private void closePanel() {
             if (panel == P_ADD) a.stopUpload();
-            panel = P_NONE;
+            // A panel opened from the gear goes back to it; the gear itself closes
+            panel = fromSettings && panel != P_SETTINGS ? P_SETTINGS : P_NONE;
+            if (panel == P_NONE) fromSettings = false;
             invalidate();
+        }
+
+        /** A gear drawn, not a font's glyph (TV fonts may lack ⚙): eight teeth, a ring, a hole of the pill's colour. */
+        private void drawGear(Canvas c, float cx, float cy, float rad, int color, int hole) {
+            fill.setColor(color);
+            for (int i = 0; i < 8; i++) {
+                c.save();
+                c.rotate(i * 45, cx, cy);
+                box.set(cx - rad * 0.22f, cy - rad * 1.12f, cx + rad * 0.22f, cy - rad * 0.6f);
+                c.drawRoundRect(box, rad * 0.08f, rad * 0.08f, fill);
+                c.restore();
+            }
+            c.drawCircle(cx, cy, rad * 0.78f, fill);
+            fill.setColor(hole);
+            c.drawCircle(cx, cy, rad * 0.34f, fill);
+        }
+
+        private void drawSettings(Canvas c) {
+            panelBox(c, 1100 * k, (120 + 76 * SETTINGS.length) * k);
+            float x = r.left + 20 * k, y = r.top + 50 * k, w = r.width() - 40 * k;
+            big.setColor(0xFFF1EFE8);
+            c.drawText("Configurações de Jogos", x, y, big);
+            for (int i = 0; i < SETTINGS.length; i++) {
+                float top = y + 34 * k + 76 * i * k;
+                row.set(x - 16 * k, top, x + w + 16 * k, top + 62 * k);
+                boolean on = i == settingsIndex;
+                if (on) {
+                    fill.setColor(0xFFF1EFE8);
+                    c.drawRoundRect(row, 14 * k, 14 * k, fill);
+                }
+                text.setColor(on ? 0xFF1A1A19 : 0xFFF1EFE8);
+                c.drawText(SETTINGS[i], x + 8 * k, top + 42 * k, text);
+                String v = i == 0 ? "Pelo celular ou pendrive" : i == 1 ? "◀  " + SIZE_NAMES[sizeIndex()] + "  ▶"
+                        : i == 2 ? "◀  " + SORTS[sort] + "  ▶" : i == 3 ? "Parear e testar os botões"
+                        : i == 4 ? "Testar as teclas" : "Buscar as que faltam";
+                small.setColor(on ? 0xFF444441 : 0xFF9A9993);
+                c.drawText(v, x + w - small.measureText(v), top + 40 * k, small);
+            }
+            if (continueTab() && (settingsIndex == 1 || settingsIndex == 2)) {
+                small.setColor(0xFF9FE1CB);
+                c.drawText("Exibição e Ordenar valem para as abas dos consoles e Favoritos.", x, y + 34 * k + 76 * SETTINGS.length * k + 20 * k, small);
+            }
+        }
+
+        private void drawKeys(Canvas c) {
+            panelBox(c, 1100 * k, 330 * k);
+            float x = r.left + 20 * k, y = r.top + 60 * k;
+            big.setColor(0xFFF1EFE8);
+            c.drawText("Teclado", x, y, big);
+            text.setColor(0xFFB4B2A9);
+            c.drawText("Aperte qualquer tecla do teclado ou do controle para ver como a TV a recebe.", x, y + 70 * k, text);
+            text.setColor(lastKey != null ? 0xFF9FE1CB : 0xFF888780);
+            c.drawText(lastKey != null ? lastKey : "Esperando uma tecla…", x, y + 150 * k, text);
+            small.setColor(0xFF888780);
+            c.drawText("Voltar fecha", x, y + 220 * k, small);
         }
 
         // Drawing
@@ -1316,7 +1448,8 @@ public final class GamesActivity extends Activity {
                 boolean isTab = i < nt;
                 String label = isTab ? tabs.get(i) : BUTTONS[i - nt];
                 if (i == nt) x = getWidth() - m - buttonsWidth();
-                float w = text.measureText(label) + 44 * k;
+                boolean gear = !isTab && label.equals(GEAR);
+                float w = gear ? 52 * k : text.measureText(label) + 44 * k;
                 r.set(x, 160 * k, x + w, 212 * k);
                 boolean focused = zone == Z_TOP && top == i && panel == P_NONE;
                 boolean selected = isTab && tab == i;
@@ -1332,7 +1465,8 @@ public final class GamesActivity extends Activity {
                     c.drawRoundRect(r, r.height() / 2, r.height() / 2, stroke);
                 }
                 text.setColor(focused ? 0xFF1A1A19 : selected || !isTab ? 0xFFF1EFE8 : 0xFF9A9993);
-                c.drawText(label, x + 22 * k, 195 * k, text);
+                if (gear) drawGear(c, r.centerX(), r.centerY(), 15 * k, focused ? 0xFF1A1A19 : 0xFFF1EFE8, focused ? 0xFFF1EFE8 : 0xFF2A2B30);
+                else c.drawText(label, x + 22 * k, 195 * k, text);
                 x += w + 18 * k;
             }
             text.setTextSize(26 * k);
@@ -1355,6 +1489,8 @@ public final class GamesActivity extends Activity {
             else if (panel == P_RETRO) drawRetro(c);
             else if (panel == P_MENU) drawMenu(c);
             else if (panel == P_DELETE) drawDelete(c);
+            else if (panel == P_SETTINGS) drawSettings(c);
+            else if (panel == P_KEYS) drawKeys(c);
         }
 
         private void drawMenu(Canvas c) {
@@ -1392,7 +1528,7 @@ public final class GamesActivity extends Activity {
 
         private float buttonsWidth() {
             float w = 0;
-            for (String b : BUTTONS) w += text.measureText(b) + 44 * k + 18 * k;
+            for (String b : BUTTONS) w += (b.equals(GEAR) ? 52 * k : text.measureText(b) + 44 * k) + 18 * k;
             return w - 18 * k;
         }
 
