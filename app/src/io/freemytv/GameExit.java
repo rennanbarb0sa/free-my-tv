@@ -24,6 +24,24 @@ final class GameExit {
      * True when the key is Back in RetroArch (seen, never consumed). The key filter sees no repeats while a key is
      * held (Android makes them after it), so a timer started on the press tells a hold from a tap.
      */
+    /** What onKey did with a key: not RetroArch's business, seen (it still gets the key) or taken (it doesn't). */
+    static final int PASS = 0, SEEN = 1, TAKEN = 2;
+
+    /**
+     * The PS button (BUTTON_MODE) in a game leaves it, the way Back pressed twice does, and RetroArch never sees it
+     * (it would open its menu). Back is handled by onKey.
+     */
+    static int onPadKey(Context c, KeyEvent e, String front) {
+        if (e.getKeyCode() != KeyEvent.KEYCODE_BUTTON_MODE) return onKey(c, e, front) ? SEEN : PASS;
+        boolean retro = front != null && front.startsWith("com.retroarch");
+        if (!retro && !marker(c).exists()) return PASS;
+        if (e.getAction() == KeyEvent.ACTION_DOWN && e.getRepeatCount() == 0) {
+            cancel();
+            leave(c.getApplicationContext(), front, "PS button");
+        }
+        return TAKEN;
+    }
+
     static boolean onKey(Context c, KeyEvent e, String front) {
         if (e.getKeyCode() != KeyEvent.KEYCODE_BACK) return false;
         // RetroArch's window changes don't always reach this service (seen on a Toshiba): the mark GamesActivity

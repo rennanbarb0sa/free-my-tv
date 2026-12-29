@@ -1086,6 +1086,8 @@ public final class GamesActivity extends Activity {
 
         // Keys
 
+        private boolean holdingB;
+
         @Override public boolean onKeyDown(int code, KeyEvent e) {
             boolean pad = fromPad(e) || KeyEvent.isGamepadButton(code);
             if (pad != usingPad && code != KeyEvent.KEYCODE_BACK) {
@@ -1094,7 +1096,16 @@ public final class GamesActivity extends Activity {
             }
             // In the controller's test every button counts, so holding Circle (B) is how a controller leaves it
             if (panel == P_PAD && code == KeyEvent.KEYCODE_BUTTON_B && e.getRepeatCount() > 0) {
-                if (e.getRepeatCount() == 15) closePanel();   // about a second of key repeats
+                if (e.getRepeatCount() == 15) {   // about a second of key repeats
+                    closePanel();
+                    holdingB = true;   // the rest of this hold goes nowhere (it used to close the gear, then Games)
+                }
+                return true;
+            }
+            if (holdingB && code == KeyEvent.KEYCODE_BUTTON_B) return true;
+            // The PS button here goes back to the home screen (in a game, the key service brings it back to Games)
+            if (code == KeyEvent.KEYCODE_BUTTON_MODE) {
+                if (e.getRepeatCount() == 0) a.finish();
                 return true;
             }
             if (panel == P_PAD && KeyEvent.isGamepadButton(code) || panel == P_PAD && isDpad(code) && fromPad(e)) {
@@ -1109,6 +1120,7 @@ public final class GamesActivity extends Activity {
                 return true;
             }
             if (code == KeyEvent.KEYCODE_BACK || code == KeyEvent.KEYCODE_BUTTON_B || code == KeyEvent.KEYCODE_ESCAPE) {
+                if (e.getRepeatCount() > 0) return true;   // a held key goes back one step, not all the way out
                 if (panel != P_NONE) {
                     closePanel();
                     return true;
@@ -1170,6 +1182,10 @@ public final class GamesActivity extends Activity {
         }
 
         @Override public boolean onKeyUp(int code, KeyEvent e) {
+            if (code == KeyEvent.KEYCODE_BUTTON_B && holdingB) {
+                holdingB = false;
+                return true;
+            }
             if (panel == P_PAD && pressed.remove(code)) {
                 invalidate();
                 return true;
@@ -1392,7 +1408,8 @@ public final class GamesActivity extends Activity {
             {"Opções do jogo", "MENU", "△"},
             {"Favoritar", "segurar OK", "segurar ✕"},
             {"Voltar", "←", "Bola  (segurar, no teste do controle)"},
-            {"No jogo: sair e salvar", "← ←  (dois toques)", "Create + Options"},
+            {"No jogo: voltar aos Jogos (salva)", "← ←  (dois toques)", "Botão PS"},
+            {"Nos Jogos: voltar ao RClean", "Sair", "Botão PS"},
             {"No jogo: menu do RetroArch", "← (um toque)", "L3 + R3"},
         };
 
