@@ -40,3 +40,14 @@ TV's own guide and still applies.
   TVs refuse an update signed by another key.
 - The Games screen's texts are Portuguese only: it is in the owner's build alone. Anything friends see goes through
   `Ui.tr` and every catalogue.
+
+## Fase 4 (v27): Ferramentas
+
+- `ToolsActivity` (new, `:home`): opened from the settings screen's new *Ferramentas* row (index 8, before TV Settings).
+- Parear acessório: `HomeMode.requestPair`/`pairNow`, ModeJob `PAIR`. Original, Android's pairing screen
+  (`AddAccessoryActivity`, else `BLUETOOTH_SETTINGS`), then Free My TV again once the stock home screen is in front for
+  10 s, or after 6 minutes.
+- Backup (`Backup`): prefs `settings`, `games`, `home-ui` and the files `remote-keys.txt`, `night.txt`,
+  `playtime.properties` as `rclean-backup.json`, copied by the TV's ADB to `/sdcard/RClean/` and every writable
+  `/storage/XXXX-XXXX/RClean/`. The staging copy in the app's external folder is deleted at once (it holds the TMDB key).
+- Modo noite (`NightMode`): `night.txt`, a layer over `HomeActivity` and `GamesActivity` only.

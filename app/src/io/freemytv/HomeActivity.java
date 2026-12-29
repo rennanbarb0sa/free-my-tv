@@ -50,7 +50,11 @@ public class HomeActivity extends Activity {
         }
         Ui.init(this);
         home = new HomeView(this);
-        setContentView(home);
+        // RClean: Modo noite's layer over the home screen
+        android.widget.FrameLayout root = new android.widget.FrameLayout(this);
+        root.addView(home);
+        root.addView(new NightMode.Overlay(this));
+        setContentView(root);
         getWindow().setBackgroundDrawable(null);
         if (wantsAllApps(getIntent())) home.showAllApps();
         else if (getIntent().getBooleanExtra(EXTRA_INPUTS, false)) home.showInputs();

@@ -327,6 +327,74 @@ final class HomeMode {
         return ModeJob.schedule(c, ModeJob.APPLY, mode, 0);
     }
 
+    /** RClean: Parear acessório (asked by the settings screen). */
+    static void requestPair(Context c) {
+        ModeJob.schedule(c, ModeJob.PAIR, FREE, 0);
+    }
+
+    private static void say(Context app, String text) {
+        new android.os.Handler(android.os.Looper.getMainLooper()).post(() ->
+                android.widget.Toast.makeText(app, text, android.widget.Toast.LENGTH_LONG).show());
+    }
+
+    /**
+     * RClean: pairing a remote or a controller fails while the TV's own home screen is off (its pieces are). Original
+     * for the pairing, Android's pairing screen, and Free My TV again once the person leaves it for the stock home
+     * screen, or after 6 minutes (the job has 10).
+     */
+    static void pairNow(Context app) {
+        if (!FREE.equals(state(app).optString("mode"))) {   // already Original: only the pairing screen
+            openPairing(app);
+            return;
+        }
+        say(app, "Voltando para a tela original da TV para parear… (cerca de 1 minuto)");
+        applyNow(app, ORIGINAL);
+        if (!ORIGINAL.equals(state(app).optString("mode"))) {
+            AppLog.w("pair: Original didn't take, staying in Free My TV");
+            say(app, "Não deu para mudar para a tela original. Nada foi alterado.");
+            return;
+        }
+        String stock = openPairing(app);
+        long until = android.os.SystemClock.elapsedRealtime() + 6 * 60_000;
+        int atHome = 0;
+        boolean seenPairing = false;
+        while (android.os.SystemClock.elapsedRealtime() < until) {
+            android.os.SystemClock.sleep(5_000);
+            String front;
+            try (Adb adb = Adb.connect(app, 10_000, null)) {
+                front = resumedPackage(adb);
+            } catch (IOException e) {
+                AppLog.w("pair: " + e.getMessage());
+                continue;
+            }
+            if (front == null) continue;
+            boolean home = front.equals(stock) || front.equals(app.getPackageName());
+            if (!home) seenPairing = true;
+            atHome = home && seenPairing ? atHome + 1 : 0;
+            if (atHome >= 2) break;   // 10 s on the home screen: done
+        }
+        AppLog.w("pair: back to Free My TV");
+        say(app, "Voltando para o RClean… (cerca de 1 minuto)");
+        applyNow(app, FREE);
+    }
+
+    /** Android's pairing screen; returns the stock home screen's package (or null). */
+    private static String openPairing(Context app) {
+        String stock = null;
+        try (Adb adb = Adb.connect(app, 10_000, null)) {
+            String home = adb.shell("cmd package resolve-activity --brief -a android.intent.action.MAIN "
+                    + "-c android.intent.category.HOME | tail -n 1").trim();
+            if (home.contains("/")) stock = home.substring(0, home.indexOf('/'));
+            String r = adb.shell("am start -n com.android.tv.settings/.accessories.AddAccessoryActivity 2>&1");
+            if (r.contains("Error")) r = adb.shell("am start -a android.settings.BLUETOOTH_SETTINGS 2>&1");
+            if (r.contains("Error")) say(app, "Não achei a tela de pareamento: abra Configurações > Controles e acessórios.");
+            else say(app, "Coloque o acessório em modo de pareamento. Quando terminar, aperte Início.");
+        } catch (IOException e) {
+            AppLog.w("pair: " + e.getMessage());
+        }
+        return stock;
+    }
+
     /** Our home screen crashed 3 times in 5 minutes: give the home screen back to the TV's own (asked by :home). */
     static void requestRevertHome(Context c) {
         ModeJob.schedule(c, ModeJob.REVERT, null, 0);

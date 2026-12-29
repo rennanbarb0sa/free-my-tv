@@ -145,6 +145,16 @@
             android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenSize|screenLayout|smallestScreenSize|uiMode|density|fontScale|locale|layoutDirection"
             android:theme="@style/FreeMyTV.Home" />
 
+        <!-- RClean: Ferramentas (pairing, backup, night mode). -->
+        <activity
+            android:name=".ToolsActivity"
+            android:process=":home"
+            android:exported="false"
+            android:label="Ferramentas"
+            android:screenOrientation="landscape"
+            android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenSize|screenLayout|smallestScreenSize|uiMode|density|fontScale|locale|layoutDirection"
+            android:theme="@style/FreeMyTV.Home" />
+
         <activity
             android:name=".QuickSettingsActivity"
             android:process=":home"

@@ -92,7 +92,10 @@ public final class GamesActivity extends Activity {
         super.onCreate(state);
         Ui.init(this);
         view = new GamesView(this);
-        setContentView(view);
+        android.widget.FrameLayout root = new android.widget.FrameLayout(this);   // Modo noite's layer over it
+        root.addView(view);
+        root.addView(new NightMode.Overlay(this));
+        setContentView(root);
         view.requestFocus();
         work.execute(this::prepare);
     }
