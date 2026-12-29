@@ -868,7 +868,7 @@ public final class GamesActivity extends Activity {
         private static final String GEAR = "\u2699";
         private static final String[] BUTTONS = {GEAR, "Sair"};
         private static final String[] SETTINGS = {"Adicionar jogos", "Exibição", "Ordenar", "Controle do PS5", "Teclado",
-                "Atualizar capas"};
+                "Atualizar capas", "Atalhos dos botões"};
         private static final String[] SIZE_NAMES = {"Pequeno · 8 por linha", "Médio · 6 por linha", "Grande · 4 por linha",
                 "Extra grande · 3 por linha"};
         private int settingsIndex;
@@ -887,7 +887,7 @@ public final class GamesActivity extends Activity {
         private static final float COVER = 1.38f;
         private int cols = 4;
         private static final int P_NONE = 0, P_ADD = 1, P_PAD = 2, P_RETRO = 3, P_MENU = 4, P_DELETE = 5, P_SETTINGS = 6,
-                P_KEYS = 7;
+                P_KEYS = 7, P_HELP = 8;
         private int menuIndex;
         // The focus's spring, the panel's sheet, and which remote is in use (its keys in the hints)
         private String focusKey, prevKey;
@@ -1092,6 +1092,11 @@ public final class GamesActivity extends Activity {
                 usingPad = pad;
                 invalidate();
             }
+            // In the controller's test every button counts, so holding Circle (B) is how a controller leaves it
+            if (panel == P_PAD && code == KeyEvent.KEYCODE_BUTTON_B && e.getRepeatCount() > 0) {
+                if (e.getRepeatCount() == 15) closePanel();   // about a second of key repeats
+                return true;
+            }
             if (panel == P_PAD && KeyEvent.isGamepadButton(code) || panel == P_PAD && isDpad(code) && fromPad(e)) {
                 pressed.add(code);
                 tested.add(code);
@@ -1103,7 +1108,7 @@ public final class GamesActivity extends Activity {
                 e.startTracking();
                 return true;
             }
-            if (code == KeyEvent.KEYCODE_BACK || code == KeyEvent.KEYCODE_BUTTON_B) {
+            if (code == KeyEvent.KEYCODE_BACK || code == KeyEvent.KEYCODE_BUTTON_B || code == KeyEvent.KEYCODE_ESCAPE) {
                 if (panel != P_NONE) {
                     closePanel();
                     return true;
@@ -1319,10 +1324,14 @@ public final class GamesActivity extends Activity {
                     lastKey = null;
                     panel = P_KEYS;
                     break;
-                default:
+                case 5:
                     a.refreshCovers();
                     panel = P_NONE;
+                    fromSettings = false;
                     message("Buscando de novo as capas que faltam…");
+                    break;
+                default:
+                    panel = P_HELP;
                     break;
             }
             invalidate();
@@ -1368,13 +1377,40 @@ public final class GamesActivity extends Activity {
                 c.drawText(SETTINGS[i], x + 8 * k, top + 42 * k, text);
                 String v = i == 0 ? "Pelo celular ou pendrive" : i == 1 ? "◀  " + SIZE_NAMES[sizeIndex()] + "  ▶"
                         : i == 2 ? "◀  " + SORTS[sort] + "  ▶" : i == 3 ? "Parear e testar os botões"
-                        : i == 4 ? "Testar as teclas" : "Buscar as que faltam";
+                        : i == 4 ? "Testar as teclas" : i == 5 ? "Buscar as que faltam" : "Controle da TV e do PS5";
                 small.setColor(on ? 0xFF444441 : 0xFF9A9993);
                 c.drawText(v, x + w - small.measureText(v), top + 40 * k, small);
             }
             if (continueTab() && (settingsIndex == 1 || settingsIndex == 2)) {
                 small.setColor(0xFF9FE1CB);
                 c.drawText("Exibição e Ordenar valem para as abas dos consoles e Favoritos.", x, y + 34 * k + 76 * SETTINGS.length * k + 20 * k, small);
+            }
+        }
+
+        private static final String[][] HELP = {
+            {"Jogar ou continuar", "OK", "✕"},
+            {"Opções do jogo", "MENU", "△"},
+            {"Favoritar", "segurar OK", "segurar ✕"},
+            {"Voltar", "←", "Bola  (segurar, no teste do controle)"},
+            {"No jogo: sair e salvar", "← ←  (dois toques)", "Create + Options"},
+            {"No jogo: menu do RetroArch", "← (um toque)", "L3 + R3"},
+        };
+
+        private void drawHelp(Canvas c) {
+            panelBox(c, 1300 * k, (150 + 62 * HELP.length) * k);
+            float x = r.left + 20 * k, y = r.top + 50 * k, c1 = x + 470 * k, c2 = x + 820 * k;
+            big.setColor(0xFFF1EFE8);
+            c.drawText("Atalhos dos botões", x, y, big);
+            small.setColor(0xFF888780);
+            c.drawText("Controle da TV", c1, y + 60 * k, small);
+            c.drawText("Controle do PS5", c2, y + 60 * k, small);
+            for (int i = 0; i < HELP.length; i++) {
+                float ty = y + 120 * k + 62 * i * k;
+                text.setColor(0xFFF1EFE8);
+                c.drawText(HELP[i][0], x, ty, text);
+                text.setColor(0xFF9FE1CB);
+                c.drawText(HELP[i][1], c1, ty, text);
+                c.drawText(HELP[i][2], c2, ty, text);
             }
         }
 
@@ -1388,7 +1424,7 @@ public final class GamesActivity extends Activity {
             text.setColor(lastKey != null ? 0xFF9FE1CB : 0xFF888780);
             c.drawText(lastKey != null ? lastKey : "Esperando uma tecla…", x, y + 150 * k, text);
             small.setColor(0xFF888780);
-            c.drawText("Voltar fecha", x, y + 220 * k, small);
+            c.drawText("Voltar ou Esc fecha  ·  no controle do PS5, segure Bola", x, y + 220 * k, small);
         }
 
         // Drawing
@@ -1436,7 +1472,7 @@ public final class GamesActivity extends Activity {
             float m = 80 * k;
 
             title.setColor(0xFFF1EFE8);
-            c.drawText("Jogos", m, 120 * k, title);
+            // No title: the tabs sit at the top, and the games get the room
             // Tabs and buttons, smaller when many consoles' tabs wouldn't fit in one line
             float need = 0;
             for (String t : tabs) need += text.measureText(t) + 62 * k;
@@ -1450,7 +1486,7 @@ public final class GamesActivity extends Activity {
                 if (i == nt) x = getWidth() - m - buttonsWidth();
                 boolean gear = !isTab && label.equals(GEAR);
                 float w = gear ? 52 * k : text.measureText(label) + 44 * k;
-                r.set(x, 160 * k, x + w, 212 * k);
+                r.set(x, 48 * k, x + w, 100 * k);
                 boolean focused = zone == Z_TOP && top == i && panel == P_NONE;
                 boolean selected = isTab && tab == i;
                 // Glass: the focus white, the open tab brighter, the buttons translucent with an edge
@@ -1466,7 +1502,7 @@ public final class GamesActivity extends Activity {
                 }
                 text.setColor(focused ? 0xFF1A1A19 : selected || !isTab ? 0xFFF1EFE8 : 0xFF9A9993);
                 if (gear) drawGear(c, r.centerX(), r.centerY(), 15 * k, focused ? 0xFF1A1A19 : 0xFFF1EFE8, focused ? 0xFFF1EFE8 : 0xFF2A2B30);
-                else c.drawText(label, x + 22 * k, 195 * k, text);
+                else c.drawText(label, x + 22 * k, 83 * k, text);
                 x += w + 18 * k;
             }
             text.setTextSize(26 * k);
@@ -1482,7 +1518,7 @@ public final class GamesActivity extends Activity {
             else drawGrid(c, m);
             if (panel == P_NONE) {
                 shownPanel = P_NONE;
-                drawHints(c, m);
+                drawToast(c);
             }
             if (panel == P_ADD) drawAdd(c);
             else if (panel == P_PAD) drawPad(c);
@@ -1491,6 +1527,7 @@ public final class GamesActivity extends Activity {
             else if (panel == P_DELETE) drawDelete(c);
             else if (panel == P_SETTINGS) drawSettings(c);
             else if (panel == P_KEYS) drawKeys(c);
+            else if (panel == P_HELP) drawHelp(c);
         }
 
         private void drawMenu(Canvas c) {
@@ -1536,8 +1573,8 @@ public final class GamesActivity extends Activity {
             boolean names = cols <= 6;
             float gap = (cols >= 8 ? 22 : 32) * k, cw = (getWidth() - 2 * m - (cols - 1) * gap) / cols, ch = cw / COVER;
             float rowH = ch + (names ? 112 : 30) * k;
-            float top0 = 260 * k;
-            int rows = Math.max(1, (int) ((getHeight() - top0 - 130 * k) / rowH));   // the hint bar below
+            float top0 = 140 * k;
+            int rows = Math.max(1, (int) ((getHeight() - top0 - 20 * k) / rowH));
             int row = index / cols;
             if (row < scrollRow) scrollRow = row;
             if (row >= scrollRow + rows) scrollRow = row - rows + 1;
@@ -1635,10 +1672,10 @@ public final class GamesActivity extends Activity {
 
         /** "Continuar jogando": the last game large on the left, up to four more on the right. */
         private void drawContinue(Canvas c, float m) {
-            float top0 = 260 * k, gap = 32 * k, cw = (getWidth() - 2 * m - 3 * gap) / 4, ch = cw / COVER;
+            float top0 = 140 * k, gap = 32 * k, cw = (getWidth() - 2 * m - 3 * gap) / 4, ch = cw / COVER;
             float rowH = ch + 112 * k;
-            // Two rows and their names above the hint bar: smaller cards where the screen is short of room
-            float room = getHeight() - 130 * k - top0;
+            // Two rows and their names on the screen: smaller cards where it's short of room
+            float room = getHeight() - 30 * k - top0;
             if (2 * rowH > room) {
                 ch = (room / 2 - 112 * k);
                 cw = ch * COVER;
@@ -1701,93 +1738,19 @@ public final class GamesActivity extends Activity {
             return 1 + 2.70158f * u * u * u + 1.70158f * u * u;
         }
 
-        // The hints: the keys of what can be done here, a controller's when it's the one in use
-        private void drawHints(Canvas c, float m) {
-            float h = 64 * k, bottom = getHeight() - 26 * k;
-            box.set(m, bottom - h, getWidth() - m, bottom);
-            fill.setColor(0x24FFFFFF);
-            c.drawRoundRect(box, 18 * k, 18 * k, fill);
-            stroke.setColor(0x2EFFFFFF);
+        // A notice, when there is one: a small balloon at the bottom centre that the message's own timer takes away
+        private void drawToast(Canvas c) {
+            if (note == null) return;
+            String t = TextUtils.ellipsize(note, small, getWidth() * 0.7f, TextUtils.TruncateAt.END).toString();
+            float w = small.measureText(t) + 56 * k, h = 58 * k, bottom = getHeight() - 30 * k;
+            box.set((getWidth() - w) / 2, bottom - h, (getWidth() + w) / 2, bottom);
+            fill.setColor(0xE61E1F24);
+            c.drawRoundRect(box, h / 2, h / 2, fill);
+            stroke.setColor(0x33FFFFFF);
             stroke.setStrokeWidth(1.5f * k);
-            c.drawRoundRect(box, 18 * k, 18 * k, stroke);
-            float x = m + 24 * k, base = bottom - h / 2 + 8 * k;
-            if (note != null) {
-                small.setColor(0xFF9FE1CB);
-                c.drawText(TextUtils.ellipsize(note, small, box.width() - 48 * k, TextUtils.TruncateAt.END).toString(), x, base, small);
-                return;
-            }
-            // Each action with the TV remote's key and the PS5 controller's, side by side
-            String[] keys;
-            if (zone == Z_TOP) keys = new String[] {"OK", "✕", "Escolher", "↓", "↓", "Ver os jogos"};
-            else keys = new String[] {"OK", "✕", continueTab() ? "Continuar" : "Jogar", "MENU", "△", "Opções",
-                    "← ←", "Create + Options", "No jogo: sair e salvar"};
-            for (int i = 0; i < keys.length; i += 3) {
-                for (int j = 0; j < 2; j++) {
-                    if (j == 1 && keys[i + 1].equals(keys[i])) continue;
-                    float kw = small.measureText(keys[i + j]) + 26 * k;
-                    box.set(x, base - 26 * k, x + kw, base + 10 * k);
-                    fill.setColor(j == 0 ? 0xF0F1EFE8 : 0xFF2B2D33);
-                    c.drawRoundRect(box, 18 * k, 18 * k, fill);
-                    if (j == 1) {
-                        stroke.setColor(0x66FFFFFF);
-                        c.drawRoundRect(box, 18 * k, 18 * k, stroke);
-                    }
-                    small.setColor(j == 0 ? 0xFF1A1A19 : 0xFFF1EFE8);
-                    c.drawText(keys[i + j], x + 13 * k, base, small);
-                    x += kw + 8 * k;
-                }
-                x += 4 * k;
-                small.setColor(0xFFE0DED6);
-                c.drawText(keys[i + 2], x, base, small);
-                x += small.measureText(keys[i + 2]) + 40 * k;
-            }
-            // The focused game, on the right, where the cards don't show its name (the small size)
-            if (zone == Z_GRID && index < shown.size() && cols > 6 && !continueTab()) {
-                Game g = shown.get(index);
-                String info = g.name + "  ·  " + meta(g);
-                small.setColor(0xFF9A9993);
-                float right = getWidth() - m - 24 * k, room = right - x;
-                if (room > 80 * k) {
-                    String t = TextUtils.ellipsize(info, small, room, TextUtils.TruncateAt.END).toString();
-                    c.drawText(t, right - small.measureText(t), base, small);
-                }
-            }
-        }
-
-        private void drawAdd(Canvas c) {
-            panelBox(c, 1300 * k, 760 * k);
-            float x = r.left + 60 * k, y = r.top + 90 * k, qrRight = r.right - 60 * k;
-            big.setColor(0xFFF1EFE8);
-            c.drawText("Adicionar jogos", x, y, big);
-            text.setColor(0xFFD3D1C7);
-            if (address == null) {
-                c.drawText("A TV não está numa rede Wi-Fi ou cabo: conecte e abra de novo.", x, y + 70 * k, text);
-            } else {
-                c.drawText("No celular ou PC, na mesma rede, abra:", x, y + 70 * k, text);
-                big.setColor(0xFF9FE1CB);
-                c.drawText(address, x, y + 130 * k, big);
-                small.setColor(0xFF9A9993);
-                c.drawText("Ou aponte a câmera para o código. Funciona enquanto esta tela estiver aberta.", x, y + 180 * k, small);
-                drawQr(c, address, qrRight - 300 * k, r.top + 60 * k, 300 * k);
-            }
-            float ly = y + 260 * k;
-            if (!usb.isEmpty()) {
-                fill.setColor(0xFFF1EFE8);
-                RectF b = box;
-                b.set(x, ly - 40 * k, x + 760 * k, ly + 20 * k);
-                c.drawRoundRect(b, 30 * k, 30 * k, fill);
-                text.setColor(0xFF1A1A19);
-                c.drawText("Pendrive: " + usb.size() + " jogo(s) novo(s) · OK para copiar", x + 24 * k, ly, text);
-                ly += 70 * k;
-            }
-            small.setColor(0xFFB4B2A9);
-            if (arrivals.isEmpty()) {
-                c.drawText("Os jogos que chegarem aparecem aqui, já separados por console.", x, ly + 20 * k, small);
-            }
-            for (String s : arrivals) {
-                ly += 44 * k;
-                c.drawText(s, x, ly, small);
-            }
+            c.drawRoundRect(box, h / 2, h / 2, stroke);
+            small.setColor(0xFF9FE1CB);
+            c.drawText(t, box.left + 28 * k, bottom - h / 2 + 9 * k, small);
         }
 
         private void drawQr(Canvas c, String s, float left, float top, float size) {
@@ -1817,7 +1780,7 @@ public final class GamesActivity extends Activity {
                 {"Options", "Create", "L3", "R3"}};
 
         private void drawPad(Canvas c) {
-            panelBox(c, 1400 * k, 820 * k);
+            panelBox(c, 1400 * k, 860 * k);
             float x = r.left + 60 * k, y = r.top + 90 * k;
             big.setColor(0xFFF1EFE8);
             c.drawText("Configurar controle", x, y, big);
@@ -1827,19 +1790,24 @@ public final class GamesActivity extends Activity {
                     "2. No controle de PS5: segure Create + PS até a luz piscar rápido.",
                     "3. Escolha \"Wireless Controller\" na lista.",
                     "4. Aqui: aperte cada botão do controle. Ele fica verde quando funciona.",
-                    "Se algum botão vier trocado: RetroArch > Configurações > Entrada > Controles."};
+                    "Se algum botão vier trocado: RetroArch > Configurações > Entrada > Controles.",
+                    "Para voltar: Voltar no controle da TV, ou segure Bola no controle do PS5."};
             for (int i = 0; i < guide.length; i++) c.drawText(guide[i], x, y + (60 + 42 * i) * k, small);
             String pad = null;
             for (int id : InputDevice.getDeviceIds()) {
                 InputDevice d = InputDevice.getDevice(id);
-                if (d != null && (d.getSources() & InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD) {
+                // A real controller: not one of Android's own (virtual-search, the virtual keyboard), and with sticks
+                if (d != null && !d.isVirtual() && d.getVendorId() != 0
+                        && !d.getName().toLowerCase(java.util.Locale.ROOT).contains("virtual")
+                        && (d.getSources() & InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD
+                        && (d.getSources() & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK) {
                     pad = d.getName();
                     break;
                 }
             }
             text.setColor(pad != null ? 0xFF9FE1CB : 0xFFF09595);
-            c.drawText(pad != null ? "Conectado: " + pad : "Nenhum controle conectado ainda", x, y + 300 * k, text);
-            float gy = y + 360 * k, bw = 280 * k, bh = 56 * k, gap = 20 * k;
+            c.drawText(pad != null ? "Conectado: " + pad : "Nenhum controle conectado ainda", x, y + 345 * k, text);
+            float gy = y + 400 * k, bw = 280 * k, bh = 56 * k, gap = 20 * k;
             int done = 0;
             for (int row = 0; row < PAD_KEYS.length; row++) {
                 for (int col = 0; col < 4; col++) {
