@@ -54,6 +54,7 @@ public class HomeActivity extends Activity {
         android.widget.FrameLayout root = new android.widget.FrameLayout(this);
         root.addView(home);
         root.addView(new NightMode.Overlay(this));
+        homeRoot = root;
         setContentView(root);
         getWindow().setBackgroundDrawable(null);
         if (wantsAllApps(getIntent())) home.showAllApps();
@@ -93,6 +94,31 @@ public class HomeActivity extends Activity {
         HomeApps.open(this, HomeApps.action(HomeApps.LIVE_TV, HomeApps.TOP_LIVE, Ui.tr("Live TV"), "live_tv"), null);
     };
 
+    // RClean: Perfil infantil, over the home screen while it's on
+    private android.widget.FrameLayout homeRoot;
+    private KidsView kids;
+
+    /** Shows or takes away the Perfil infantil's screen; true while it shows. */
+    private boolean kidsCheck() {
+        if (homeRoot == null) return false;
+        boolean on = Kids.on(this);
+        if (on && kids == null) {
+            kids = new KidsView(this, () -> {
+                kidsCheck();
+                if (home != null) home.resume();
+            });
+            homeRoot.addView(kids, 1);   // under Modo noite's layer
+            kids.requestFocus();
+            liveWaits = liveDark = false;
+        } else if (!on && kids != null) {
+            homeRoot.removeView(kids);
+            kids.destroy();
+            kids = null;
+            if (home != null) home.requestFocus();
+        } else if (kids != null) kids.load();   // apps may have been installed or removed
+        return kids != null;
+    }
+
     @Override protected void onResume() {
         super.onResume();
         resumed = true;
@@ -105,6 +131,10 @@ public class HomeActivity extends Activity {
             prefsVersion = Prefs.version;
             HomeData.get(this).settingsChanged();
             recreate();   // a new language or city: draw everything again
+            return;
+        }
+        if (kidsCheck()) {
+            Updates.tellOnce(this);
             return;
         }
         if (home != null) home.resume();
@@ -122,7 +152,7 @@ public class HomeActivity extends Activity {
             PowerManager power = getSystemService(PowerManager.class);
             liveDark = power != null && !power.isInteractive();
         }
-        if (home != null) home.pause();
+        if (home != null && kids == null) home.pause();
         super.onPause();
     }
 
@@ -132,6 +162,10 @@ public class HomeActivity extends Activity {
         if (liveDark) {   // Home while Live TV waits for the screen: it counts as a key
             liveWaits = liveDark = false;
             AppLog.w("at power-on: Home came first, no Live TV");
+        }
+        if (kids != null) {
+            kids.reset();
+            return;
         }
         if (home == null) return;
         if (wantsAllApps(intent)) {
@@ -154,6 +188,7 @@ public class HomeActivity extends Activity {
     private static final long TWICE_MS = 700;
 
     @Override protected void onDestroy() {
+        if (kids != null) kids.destroy();
         if (home != null) {
             home.removeCallbacks(powerOnLive);
             home.destroy();
@@ -178,6 +213,10 @@ public class HomeActivity extends Activity {
             liveWaits = liveDark = false;
             AppLog.w("at power-on: a key came first (" + KeyEvent.keyCodeToString(event.getKeyCode())
                     + (event.getAction() == KeyEvent.ACTION_UP ? " up" : "") + "), no Live TV");
+        }
+        if (kids != null) {   // RClean: Perfil infantil: only its screen answers (the volume stays with the TV)
+            if (kids.onKey(event)) return true;
+            return super.dispatchKeyEvent(event);
         }
         if (RemoteKeys.onKey(this, event)) return true;
         // The Apps key, unless it has a row in Remote Buttons on this TV (Hisense): there the row decides, and on

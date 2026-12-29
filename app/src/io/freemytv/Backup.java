@@ -25,7 +25,7 @@ final class Backup {
 
     static final String NAME = "rclean-backup.json";
     private static final String[] PREFS = {"settings", "games", "home-ui"};
-    private static final String[] FILES = {"remote-keys.txt", "night.txt", "playtime.properties"};
+    private static final String[] FILES = {"remote-keys.txt", "night.txt", "playtime.properties", "kids.json"};
 
     static JSONObject collect(Context c) throws Exception {
         JSONObject out = new JSONObject();

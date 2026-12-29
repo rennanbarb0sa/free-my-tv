@@ -51,3 +51,12 @@ TV's own guide and still applies.
   `playtime.properties` as `rclean-backup.json`, copied by the TV's ADB to `/sdcard/RClean/` and every writable
   `/storage/XXXX-XXXX/RClean/`. The staging copy in the app's external folder is deleted at once (it holds the TMDB key).
 - Modo noite (`NightMode`): `night.txt`, a layer over `HomeActivity` and `GamesActivity` only.
+
+## Fase 4 (v28): Perfil infantil e página dos amigos
+
+- `Kids` (kids.json: on, salt, PIN hash, apps), `KidsPin` (plain Java, tested), `PinPad`, `KidsView` (over HomeView in
+  `HomeActivity` while on; Home resets it; every key goes to it but the volume), `KidsSetupActivity` (from Ferramentas).
+  `RemoteKeyService` swallows the remote's app, colour, settings, apps and input keys while it's on (`Kids.blocks`);
+  `SettingsActivity` and `ToolsActivity` close on resume while it's on. `HomeApps.kidsCandidates` never lists a
+  settings app. kids.json goes in the backup.
+- `rclean-site/`: the friends' page; `pages.yml` publishes only it, at /free-my-tv/rclean/ (docs/ is no longer published).

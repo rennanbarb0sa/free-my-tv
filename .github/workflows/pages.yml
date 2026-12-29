@@ -1,10 +1,11 @@
-# Publishes the website in docs/ to GitHub Pages (freemytv.io) whenever it changes on main.
+# RClean: publishes only the friends' page (rclean-site/) to GitHub Pages, at
+# rennanbarb0sa.github.io/free-my-tv/rclean/. Free My TV's own site (docs/) is not published from this fork.
 name: Website
 
 on:
   push:
     branches: [main]
-    paths: ["docs/**", ".github/workflows/pages.yml"]
+    paths: ["rclean-site/**", ".github/workflows/pages.yml"]
   workflow_dispatch:
 
 permissions:
@@ -24,9 +25,16 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v7
+      - name: Site
+        run: |
+          mkdir -p _site/rclean
+          cp -R rclean-site/. _site/rclean/
+          printf '<!DOCTYPE html><meta charset="utf-8"><meta http-equiv="refresh" content="0; url=rclean/"><a href="rclean/">RClean TV</a>\n' > _site/index.html
       - uses: actions/configure-pages@v6
+        with:
+          enablement: true
       - uses: actions/upload-pages-artifact@v5
         with:
-          path: docs
+          path: _site
       - id: deployment
         uses: actions/deploy-pages@v5

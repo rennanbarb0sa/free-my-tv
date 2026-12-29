@@ -19,9 +19,10 @@ import java.util.concurrent.Executors;
 
 /** RClean: Ferramentas — pairing, backup and night mode, apart from Free My TV's settings screen. */
 public class ToolsActivity extends Activity {
-    private static final int PAIR = 0, SAVE = 1, RESTORE = 2, NIGHT = 3, START = 4, END = 5, LEVEL = 6, ROWS = 7;
-    private static final String[] LABELS = {"Parear acessório", "Salvar backup", "Restaurar backup", "Modo noite",
-            "Começa às", "Termina às", "Intensidade"};
+    private static final int PAIR = 0, SAVE = 1, RESTORE = 2, KIDS = 3, NIGHT = 4, START = 5, END = 6, LEVEL = 7,
+            ROWS = 8;
+    private static final String[] LABELS = {"Parear acessório", "Salvar backup", "Restaurar backup", "Perfil infantil",
+            "Modo noite", "Começa às", "Termina às", "Intensidade"};
 
     private final ExecutorService work = Executors.newSingleThreadExecutor();
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -41,6 +42,15 @@ public class ToolsActivity extends Activity {
         root.addView(new NightMode.Overlay(this));
         setContentView(root);
         view.requestFocus();
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        if (Kids.on(this)) {   // Perfil infantil: never reachable from the recent apps
+            finish();
+            return;
+        }
+        view.invalidate();
     }
 
     @Override protected void onDestroy() {
@@ -107,6 +117,9 @@ public class ToolsActivity extends Activity {
                     return "Restaurado (" + from + "). O RClean vai reabrir.";
                 });
                 return;
+            case KIDS:
+                startActivity(new android.content.Intent(this, KidsSetupActivity.class));
+                return;
             default:
                 change(1);
         }
@@ -142,6 +155,7 @@ public class ToolsActivity extends Activity {
             case PAIR: return "Abrir";
             case SAVE: return "Pasta RClean / pen drive";
             case RESTORE: return "Do pen drive ou da TV";
+            case KIDS: return Kids.configured(this) ? "Configurar / ligar" : "Criar";
             case NIGHT: return night[0] == 1 ? "Ligado" : "Desligado";
             case START: return "◀ " + NightMode.time(night[1]) + " ▶";
             case END: return "◀ " + NightMode.time(night[2]) + " ▶";
@@ -181,7 +195,7 @@ public class ToolsActivity extends Activity {
         }
 
         private float rowTop(int i) {
-            return (150 + i * 74 + (i >= NIGHT ? 30 : 0) + (i >= SAVE ? 30 : 0)) * k;
+            return (140 + i * 58 + (i >= SAVE ? 28 : 0) + (i >= KIDS ? 28 : 0) + (i >= NIGHT ? 28 : 0)) * k;
         }
 
         @Override protected void onDraw(Canvas c) {
@@ -197,9 +211,10 @@ public class ToolsActivity extends Activity {
             text.setTypeface(Ui.regular);
             text.setTextSize(17 * k);
             text.setColor(0x99FFFFFF);
-            c.drawText("Acessórios", 120 * k, rowTop(PAIR) - 14 * k, text);
-            c.drawText("Backup", 120 * k, rowTop(SAVE) - 14 * k, text);
-            c.drawText("Modo noite (só na tela do RClean e nos Jogos)", 120 * k, rowTop(NIGHT) - 14 * k, text);
+            c.drawText("Acessórios", 120 * k, rowTop(PAIR) - 10 * k, text);
+            c.drawText("Backup", 120 * k, rowTop(SAVE) - 10 * k, text);
+            c.drawText("Crianças", 120 * k, rowTop(KIDS) - 10 * k, text);
+            c.drawText("Modo noite (só na tela do RClean e nos Jogos)", 120 * k, rowTop(NIGHT) - 10 * k, text);
 
             long now = SystemClock.uptimeMillis();
             float target = rowTop(focus);
@@ -209,7 +224,7 @@ public class ToolsActivity extends Activity {
             focusY += (target - focusY) * Math.min(1f, dt / 70f);
             if (Math.abs(target - focusY) > 0.5f) postInvalidateOnAnimation(); else { focusY = target; lastDraw = 0; }
 
-            float left = 120 * k, right = 760 * k, rh = 62 * k;
+            float left = 120 * k, right = 760 * k, rh = 50 * k;
             box.set(left - 6 * k, focusY - 4 * k, right + 6 * k, focusY + rh + 4 * k);
             fill.setColor(0xFFFFFFFF);
             c.drawRoundRect(box, 16 * k, 16 * k, fill);
@@ -226,11 +241,11 @@ public class ToolsActivity extends Activity {
                 text.setTextSize(22 * k);
                 text.setColor(color);
                 text.setTextAlign(Paint.Align.LEFT);
-                c.drawText(LABELS[i], left + 24 * k, top + 40 * k, text);
+                c.drawText(LABELS[i], left + 24 * k, top + 33 * k, text);
                 text.setTypeface(Ui.regular);
                 text.setColor(on ? 0xFF444444 : dim ? 0x44FFFFFF : 0xAAFFFFFF);
                 text.setTextAlign(Paint.Align.RIGHT);
-                c.drawText(value(i), right - 24 * k, top + 40 * k, text);
+                c.drawText(value(i), right - 24 * k, top + 33 * k, text);
             }
             text.setTextAlign(Paint.Align.LEFT);
             // the note, beside the list
@@ -266,6 +281,8 @@ public class ToolsActivity extends Activity {
             case SAVE: return "Guarda seus ajustes, botões do controle, favoritos, ordem dos apps e o tempo de jogo num "
                     + "arquivo, na pasta RClean da TV e no pen drive, se tiver um ligado.";
             case RESTORE: return "Traz de volta um backup salvo antes (o do pen drive primeiro).";
+            case KIDS: return "A tela do RClean mostra só os apps que você liberar, sem Ajustes nem Todos os apps. "
+                    + "Para sair, segure OK no relógio e digite o PIN.";
             case NIGHT: return "Deixa a tela mais escura e mais quente à noite.";
             case START: case END: return "◀ ▶ muda de meia em meia hora.";
             default: return "◀ ▶ muda a intensidade.";

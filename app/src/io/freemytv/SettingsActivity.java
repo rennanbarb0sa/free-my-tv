@@ -81,6 +81,10 @@ public class SettingsActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        if (Kids.on(this)) {   // RClean: Perfil infantil, the PIN guards the way out
+            finish();
+            return;
+        }
         if (view == null) return;
         view.resume();
         // From ADB: am start -n io.rclean.tv/io.freemytv.SettingsActivity --ez screensaver true (straight to the preview).

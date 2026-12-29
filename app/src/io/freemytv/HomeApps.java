@@ -275,6 +275,20 @@ final class HomeApps {
     }
 
     /** Every app the shelf could hold, as {package, name}: the ones from SHELF first, then the other TV apps by name. */
+    /** RClean: what the Perfil infantil can offer: Jogos (personal build) and the apps that open, by name. */
+    static List<String[]> kidsCandidates(Context c) {
+        List<String[]> out = new ArrayList<>();
+        if (Config.GAMES) out.add(new String[] {Kids.GAMES, "Jogos"});
+        for (String[] app : launchable(c)) {
+            // never the TV's settings: a child could change the picture, the network or reset the TV there
+            if (app[0].equals(c.getPackageName()) || HIDDEN.contains(app[0]) || app[0].contains("settings")) continue;
+            out.add(app);
+        }
+        Collections.sort(out.subList(Config.GAMES ? 1 : 0, out.size()),
+                (x, y) -> x[1].toLowerCase(Locale.ROOT).compareTo(y[1].toLowerCase(Locale.ROOT)));
+        return out;
+    }
+
     static List<String[]> shelfCandidates(Context c) {
         PackageManager pm = c.getPackageManager();
         List<String[]> out = new ArrayList<>();

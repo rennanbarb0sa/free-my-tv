@@ -28,6 +28,17 @@ public final class GamesLogicTest {
             "Legend of Zelda, The - Ocarina of Time (USA) (Rev 2)");
 
     public static void main(String[] args) {
+        // RClean: Perfil infantil's PIN
+        String salt = KidsPin.newSalt();
+        String stored = KidsPin.hash(salt, "4821");
+        check(KidsPin.matches(salt, stored, "4821"), "the right PIN opens");
+        check(!KidsPin.matches(salt, stored, "4822") && !KidsPin.matches(salt, stored, "48210"), "a wrong PIN doesn't");
+        check(!KidsPin.matches("", stored, "4821") && !KidsPin.valid("12a4") && !KidsPin.valid("123"), "bad input");
+        check(!stored.contains("4821") && !KidsPin.hash(KidsPin.newSalt(), "4821").equals(stored), "only a salted hash");
+        KidsPin.Guard guard = new KidsPin.Guard();
+        for (int i = 0; i < KidsPin.TRIES; i++) guard.record(1000, false);
+        check(guard.waitMs(1000) == KidsPin.LOCK_MS && !guard.record(2000, true), "five wrong tries lock it");
+        check(guard.waitMs(1000 + KidsPin.LOCK_MS) == 0 && guard.record(1000 + KidsPin.LOCK_MS, true), "then it opens again");
         // Consoles, by extension (a large .bin is a PlayStation disc's data)
         same(Consoles.console("Super Mario World.smc"), Consoles.SNES, "smc");
         same(Consoles.console("Mario Kart 64.Z64"), Consoles.N64, "z64, any case");

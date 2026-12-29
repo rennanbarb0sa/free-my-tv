@@ -6,7 +6,7 @@ cd "$(dirname "$0")/.."
 out=out/games-tests
 rm -rf "$out" && mkdir -p "$out"
 "${JAVA_HOME:+$JAVA_HOME/bin/}javac" -encoding UTF-8 -d "$out/classes" app/src/io/freemytv/Consoles.java \
-  app/src/io/freemytv/CoverMatch.java app/src/io/freemytv/RetroSetup.java tests/GamesLogicTest.java
+  app/src/io/freemytv/CoverMatch.java app/src/io/freemytv/RetroSetup.java app/src/io/freemytv/KidsPin.java tests/GamesLogicTest.java
 java_run() { "${JAVA_HOME:+$JAVA_HOME/bin/}java" -cp "$out/classes" io.freemytv.GamesLogicTest "$@"; }
 java_run
 

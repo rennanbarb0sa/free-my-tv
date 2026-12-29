@@ -16,6 +16,7 @@ public class RemoteKeyService extends AccessibilityService {
         int game = GameExit.onPadKey(this, event, front);
         if (game == GameExit.TAKEN) return true;     // the PS button left the game
         if (game == GameExit.SEEN) return false;     // RetroArch still gets the key
+        if (Kids.blocks(this, event)) return true;   // RClean: Perfil infantil
         // The colour keys stay with live TV, where the broadcast's interactive pages (Ginga) use them.
         int k = event.getKeyCode();
         if (k >= KeyEvent.KEYCODE_PROG_RED && k <= KeyEvent.KEYCODE_PROG_BLUE && liveTv(front)) return false;
