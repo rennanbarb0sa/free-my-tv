@@ -10,6 +10,7 @@ import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
+import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.RectF;
 import android.net.Uri;
@@ -864,6 +865,12 @@ public final class GamesActivity extends Activity {
         private int cols = 4;
         private static final int P_NONE = 0, P_ADD = 1, P_PAD = 2, P_RETRO = 3, P_MENU = 4, P_DELETE = 5;
         private int menuIndex;
+        // The focus's spring, the panel's sheet, and which remote is in use (its keys in the hints)
+        private String focusKey, prevKey;
+        private long focusAt, panelAt;
+        private float focusT = 1;
+        private int shownPanel = P_NONE;
+        private boolean usingPad;
 
         private final GamesActivity a;
         private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG), stroke = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -1048,6 +1055,11 @@ public final class GamesActivity extends Activity {
         // Keys
 
         @Override public boolean onKeyDown(int code, KeyEvent e) {
+            boolean pad = fromPad(e) || KeyEvent.isGamepadButton(code);
+            if (pad != usingPad && code != KeyEvent.KEYCODE_BACK) {
+                usingPad = pad;
+                invalidate();
+            }
             if (panel == P_PAD && KeyEvent.isGamepadButton(code) || panel == P_PAD && isDpad(code) && fromPad(e)) {
                 pressed.add(code);
                 tested.add(code);
@@ -1268,7 +1280,7 @@ public final class GamesActivity extends Activity {
             if (bgOld != null && t < 1) drawBlur(c, bgOld, 1 - t);
             if (bg != null) drawBlur(c, bg, t);
             if (t < 1) postInvalidateOnAnimation();
-            fill.setColor(0xB30F1115);
+            fill.setColor(0x990F1115);   // a little more of the cover through than before
             c.drawRect(0, 0, getWidth(), getHeight(), fill);
         }
 
@@ -1308,23 +1320,35 @@ public final class GamesActivity extends Activity {
                 r.set(x, 160 * k, x + w, 212 * k);
                 boolean focused = zone == Z_TOP && top == i && panel == P_NONE;
                 boolean selected = isTab && tab == i;
+                // Glass: the focus white, the open tab brighter, the buttons translucent with an edge
                 if (focused) {
                     fill.setColor(0xFFF1EFE8);
                     c.drawRoundRect(r, r.height() / 2, r.height() / 2, fill);
                 } else if (selected || !isTab) {
-                    fill.setColor(0x26FFFFFF);
+                    fill.setColor(selected ? 0x40FFFFFF : 0x1FFFFFFF);
                     c.drawRoundRect(r, r.height() / 2, r.height() / 2, fill);
+                    stroke.setColor(0x2EFFFFFF);
+                    stroke.setStrokeWidth(1.5f * k);
+                    c.drawRoundRect(r, r.height() / 2, r.height() / 2, stroke);
                 }
                 text.setColor(focused ? 0xFF1A1A19 : selected || !isTab ? 0xFFF1EFE8 : 0xFF9A9993);
                 c.drawText(label, x + 22 * k, 195 * k, text);
                 x += w + 18 * k;
             }
             text.setTextSize(26 * k);
+            String fk = zone == Z_GRID && index < shown.size() ? shown.get(index).file.getPath() : null;
+            if (fk == null ? focusKey != null : !fk.equals(focusKey)) {
+                prevKey = focusKey;
+                focusKey = fk;
+                focusAt = android.os.SystemClock.uptimeMillis();
+            }
+            focusT = Math.min(1f, (android.os.SystemClock.uptimeMillis() - focusAt) / 350f);
+            if (focusT < 1) postInvalidateOnAnimation();
             if (continueTab()) drawContinue(c, m);
             else drawGrid(c, m);
-            if (note != null) {
-                small.setColor(0xFF9FE1CB);
-                c.drawText(note, m, getHeight() - 50 * k, small);
+            if (panel == P_NONE) {
+                shownPanel = P_NONE;
+                drawHints(c, m);
             }
             if (panel == P_ADD) drawAdd(c);
             else if (panel == P_PAD) drawPad(c);
@@ -1377,7 +1401,7 @@ public final class GamesActivity extends Activity {
             float gap = (cols >= 8 ? 22 : 32) * k, cw = (getWidth() - 2 * m - (cols - 1) * gap) / cols, ch = cw / COVER;
             float rowH = ch + (names ? 112 : 30) * k;
             float top0 = 260 * k;
-            int rows = Math.max(1, (int) ((getHeight() - top0 - 90 * k) / rowH));
+            int rows = Math.max(1, (int) ((getHeight() - top0 - 130 * k) / rowH));   // the hint bar below
             int row = index / cols;
             if (row < scrollRow) scrollRow = row;
             if (row >= scrollRow + rows) scrollRow = row - rows + 1;
@@ -1403,18 +1427,20 @@ public final class GamesActivity extends Activity {
                 drawCard(c, g, x, y, cw, ch, focused, fav);
                 if (names) drawLabel(c, g, x, y + ch, cw, focused);
             }
-            if (zone == Z_GRID && index < shown.size() && note == null) {
-                Game g = shown.get(index);
-                small.setColor(0xFF9A9993);
-                c.drawText((names ? "" : g.name + "  ·  " + meta(g) + "  ·  ") + g.console
-                        + "  ·  OK para jogar  ·  Menu: opções  ·  segure OK para favoritar", m, getHeight() - 50 * k, small);
-            }
         }
 
         /** A game's card: its cover (whole, on its own colours where the shapes differ), 2P and the favourite's dot. */
         private void drawCard(Canvas c, Game g, float x, float y, float cw, float ch, boolean focused, Set<String> fav) {
-            float grow = focused ? 10 * k : 0;
+            // The focus grows with a little overshoot and the card it left shrinks back (350 ms)
+            String path = g.file.getPath();
+            float spring = focused ? backOut(focusT) : path.equals(prevKey) ? 1 - outCubic(focusT) : 0;
+            float grow = 12 * k * spring;
             r.set(x - grow, y - grow, x + cw + grow, y + ch + grow);
+            if (spring > 0.01f) {
+                fill.setColor(Color.argb((int) (110 * Math.min(1, spring)), 0, 0, 0));
+                box.set(r.left + 4 * k, r.top + 14 * k, r.right - 4 * k, r.bottom + 18 * k);
+                c.drawRoundRect(box, 18 * k, 18 * k, fill);
+            }
             Bitmap b = a.coverOf(g);
             if (b != null) {
                 c.save();
@@ -1493,21 +1519,89 @@ public final class GamesActivity extends Activity {
                     drawLabel(c, g, x, y + ch, cw, focused);
                 }
             }
-            if (zone == Z_GRID && index < shown.size() && note == null) {
-                small.setColor(0xFF9A9993);
-                c.drawText(shown.get(index).console + "  ·  OK continua de onde parou  ·  Menu: opções", m, getHeight() - 50 * k, small);
-            }
         }
 
+        /**
+         * A panel as a sheet that rises from the bottom (380 ms) over the dimmed screen; r is left as its content's
+         * column, w wide and h high, so each panel draws as before.
+         */
         private void panelBox(Canvas c, float w, float h) {
-            fill.setColor(0xB3000000);
+            long now = android.os.SystemClock.uptimeMillis();
+            if (panel != shownPanel) {
+                shownPanel = panel;
+                panelAt = now;
+            }
+            float t = outCubic(Math.min(1f, (now - panelAt) / 380f));
+            if (t < 1) postInvalidateOnAnimation();
+            fill.setColor(Color.argb((int) (150 * t), 0, 0, 0));
             c.drawRect(0, 0, getWidth(), getHeight(), fill);
-            r.set((getWidth() - w) / 2, (getHeight() - h) / 2, (getWidth() + w) / 2, (getHeight() + h) / 2);
-            fill.setColor(0xFF1B1E24);
-            c.drawRoundRect(r, 24 * k, 24 * k, fill);
+            float sheetH = Math.min(getHeight() - 40 * k, h + 90 * k), top = getHeight() - sheetH * t;
+            box.set(0, top, getWidth(), getHeight() + 40 * k);
+            fill.setColor(0xF21E1F24);
+            c.drawRoundRect(box, 40 * k, 40 * k, fill);
             stroke.setColor(0x33FFFFFF);
             stroke.setStrokeWidth(2 * k);
-            c.drawRoundRect(r, 24 * k, 24 * k, stroke);
+            c.drawRoundRect(box, 40 * k, 40 * k, stroke);
+            fill.setColor(0x55FFFFFF);
+            box.set(getWidth() / 2f - 40 * k, top + 16 * k, getWidth() / 2f + 40 * k, top + 24 * k);
+            c.drawRoundRect(box, 4 * k, 4 * k, fill);
+            r.set((getWidth() - w) / 2, top + 45 * k, (getWidth() + w) / 2, top + 45 * k + h);
+        }
+
+        private static float outCubic(float t) {
+            float u = 1 - t;
+            return 1 - u * u * u;
+        }
+
+        private static float backOut(float t) {
+            float u = t - 1;
+            return 1 + 2.70158f * u * u * u + 1.70158f * u * u;
+        }
+
+        // The hints: the keys of what can be done here, a controller's when it's the one in use
+        private void drawHints(Canvas c, float m) {
+            float h = 64 * k, bottom = getHeight() - 26 * k;
+            box.set(m, bottom - h, getWidth() - m, bottom);
+            fill.setColor(0x24FFFFFF);
+            c.drawRoundRect(box, 18 * k, 18 * k, fill);
+            stroke.setColor(0x2EFFFFFF);
+            stroke.setStrokeWidth(1.5f * k);
+            c.drawRoundRect(box, 18 * k, 18 * k, stroke);
+            float x = m + 24 * k, base = bottom - h / 2 + 8 * k;
+            if (note != null) {
+                small.setColor(0xFF9FE1CB);
+                c.drawText(TextUtils.ellipsize(note, small, box.width() - 48 * k, TextUtils.TruncateAt.END).toString(), x, base, small);
+                return;
+            }
+            String[] keys;
+            if (zone == Z_TOP) keys = new String[] {"OK", "Escolher", "↓", "Ver os jogos"};
+            else if (usingPad) keys = new String[] {"✕", continueTab() ? "Continuar" : "Jogar", "△", "Opções",
+                    "Create + Options", "Sair do jogo"};
+            else keys = new String[] {"OK", continueTab() ? "Continuar" : "Jogar", "MENU", "Opções",
+                    "Voltar 2×", "Sair do jogo"};
+            for (int i = 0; i < keys.length; i += 2) {
+                float kw = small.measureText(keys[i]) + 26 * k;
+                box.set(x, base - 26 * k, x + kw, base + 10 * k);
+                fill.setColor(0xF0F1EFE8);
+                c.drawRoundRect(box, 18 * k, 18 * k, fill);
+                small.setColor(0xFF1A1A19);
+                c.drawText(keys[i], x + 13 * k, base, small);
+                x += kw + 12 * k;
+                small.setColor(0xFFE0DED6);
+                c.drawText(keys[i + 1], x, base, small);
+                x += small.measureText(keys[i + 1]) + 40 * k;
+            }
+            // The focused game, on the right
+            if (zone == Z_GRID && index < shown.size()) {
+                Game g = shown.get(index);
+                String info = (cols > 6 && !continueTab() ? g.name + "  ·  " : "") + meta(g);
+                small.setColor(0xFF9A9993);
+                float right = getWidth() - m - 24 * k, room = right - x;
+                if (room > 80 * k) {
+                    String t = TextUtils.ellipsize(info, small, room, TextUtils.TruncateAt.END).toString();
+                    c.drawText(t, right - small.measureText(t), base, small);
+                }
+            }
         }
 
         private void drawAdd(Canvas c) {
